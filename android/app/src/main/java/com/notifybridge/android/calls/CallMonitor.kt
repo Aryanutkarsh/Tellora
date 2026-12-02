@@ -10,6 +10,7 @@ import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
 import android.net.Uri
+import android.provider.CallLog
 import android.provider.ContactsContract
 import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
@@ -42,9 +43,11 @@ object CallMonitor {
         val number: String?,
         val name: String?,
         val photo: String?,             // base64 JPEG thumbnail
-        var state: String,              // "ringing" | "active" | "ended"
-        var startedAt: Long? = null,    // when it became active, epoch ms
-        var endedReason: String? = null, // "missed" | "declined" | "completed"
+        var state: String,              // "ringing" | "dialing" | "active" | "ended"
+        var startedAt: Long? = null,    // when an incoming call was answered, epoch ms
+        var endedReason: String? = null, // "missed" | "declined" | "no_answer" | "completed"
+        var talkSeconds: Long? = null,  // from the call log, once ended
+        val createdAt: Long = System.currentTimeMillis(),
     ) {
         fun toJson(): JSONObject = JSONObject()
             .put("callId", id)
@@ -55,6 +58,7 @@ object CallMonitor {
             .put("state", state)
             .put("startedAt", startedAt ?: JSONObject.NULL)
             .put("endedReason", endedReason ?: JSONObject.NULL)
+            .put("talkSeconds", talkSeconds ?: JSONObject.NULL)
     }
 
     @Volatile
@@ -127,26 +131,58 @@ object CallMonitor {
                     call.state = "active"
                     call.startedAt = System.currentTimeMillis()
                 } else if (call == null) {
-                    current = newCall("outgoing", number, "active").also { it.startedAt = System.currentTimeMillis() }
+                    // Outgoing. Android doesn't tell ordinary apps when the other
+                    // side answers (that needs the privileged
+                    // READ_PRECISE_PHONE_STATE), so it stays "dialing" until it ends.
+                    current = newCall("outgoing", number, "dialing")
                 }
                 report()
             }
             TelephonyManager.EXTRA_STATE_IDLE -> {
                 val call = current ?: return
+                current = null
+                val wasState = call.state
+                call.state = "ended"
                 call.endedReason = when {
-                    call.state == "active" -> "completed"
+                    wasState == "active" -> "completed"
+                    wasState == "dialing" -> "completed" // refined from the call log below
                     declinedByUser -> "declined"
                     else -> "missed"
                 }
-                call.state = "ended"
-                report()
-                current = null
+                report(call)
+                if (wasState == "ringing") return
+                // The call log has the real talk time (from pickup), but it's
+                // written just after the call ends: send a second "ended" with it.
+                Thread {
+                    Thread.sleep(1500)
+                    call.talkSeconds = talkSeconds(call)
+                    if (call.direction == "outgoing" && call.talkSeconds == 0L) call.endedReason = "no_answer"
+                    report(call)
+                }.start()
             }
         }
     }
 
-    private fun report() {
-        current?.let { BridgeClient.sendIfConnected(Protocol.Type.CALL_STATE, it.toJson()) }
+    private fun report(call: Call? = current) {
+        call?.let { BridgeClient.sendIfConnected(Protocol.Type.CALL_STATE, it.toJson()) }
+    }
+
+    /** Connected seconds for [call] from the call log, or null if unavailable. */
+    private fun talkSeconds(call: Call): Long? {
+        if (!granted(Manifest.permission.READ_CALL_LOG)) return null
+        val type = if (call.direction == "outgoing") CallLog.Calls.OUTGOING_TYPE else CallLog.Calls.INCOMING_TYPE
+        return try {
+            appContext.contentResolver.query(
+                CallLog.Calls.CONTENT_URI,
+                arrayOf(CallLog.Calls.DURATION),
+                "${CallLog.Calls.DATE} >= ? AND ${CallLog.Calls.TYPE} = ?",
+                arrayOf((call.createdAt - 10_000).toString(), type.toString()),
+                "${CallLog.Calls.DATE} DESC"
+            )?.use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+        } catch (e: Exception) {
+            Log.w(TAG, "Call log lookup failed: $e")
+            null
+        }
     }
 
     private fun newCall(direction: String, number: String?, state: String): Call {

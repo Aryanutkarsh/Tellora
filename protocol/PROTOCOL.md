@@ -291,7 +291,8 @@ silenced (system-only permission), and emergency calls can't be ended.
   "photo": "<base64 JPEG or null>",
   "state": "ringing",
   "startedAt": null,
-  "endedReason": null
+  "endedReason": null,
+  "talkSeconds": null
 }
 ```
 
@@ -300,9 +301,10 @@ silenced (system-only permission), and emergency calls can't be ended.
 | `callId` | Made up by the phone for each call. |
 | `direction` | `incoming` \| `outgoing` |
 | `number` / `name` / `photo` | Null when unknown or not permitted. |
-| `state` | `ringing` → `active` → `ended`; outgoing calls start at `active`. |
+| `state` | Incoming: `ringing` → `active` → `ended`. Outgoing: `dialing` → `ended`. Android only gives ordinary apps "off hook" for outgoing calls. Knowing when the other side answers needs `READ_PRECISE_PHONE_STATE`, which is signature/privileged, so outgoing calls never report `active`. |
 | `startedAt` | Epoch ms (phone clock) when answered. The Mac times calls with its own clock. |
-| `endedReason` | With `ended`: `missed`, `declined` (from the Mac) or `completed`. |
+| `endedReason` | With `ended`: `missed`, `declined` (from the Mac), `no_answer` (outgoing, 0 s talk time) or `completed`. |
+| `talkSeconds` | With `ended` (not for unanswered incoming): connected time from the phone's call log. The phone sends `ended` at once with `talkSeconds: null`, then about 1.5 s later a second `ended` for the same `callId` with `talkSeconds` (and `no_answer` if it was 0). The receiver updates the existing entry. |
 
 ### Messages
 

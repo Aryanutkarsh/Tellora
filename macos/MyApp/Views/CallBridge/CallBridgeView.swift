@@ -64,7 +64,7 @@ struct CallBridgeView: View {
                     if let number = call.secondaryText {
                         Text(number).foregroundStyle(.secondary)
                     }
-                    if call.state == .ringing {
+                    if call.state == .ringing || call.state == .dialing {
                         Text(call.direction == .incoming ? "Ringing" : "Calling…")
                             .foregroundStyle(.secondary)
                     } else if let since = calls.activeSince {
@@ -144,6 +144,7 @@ private struct HistoryRow: View {
         switch entry.call.endedReason {
         case .missed: return "Missed"
         case .declined: return "Declined"
+        case .noAnswer: return "Outgoing · No answer"
         default:
             guard let duration = entry.duration else { return direction }
             return "\(direction) · \(Duration.seconds(duration).formatted(.time(pattern: .minuteSecond)))"

@@ -2,9 +2,14 @@ import Foundation
 
 /// A cellular call on the phone, as the phone reports it (see PROTOCOL.md, "CallBridge").
 nonisolated struct PhoneCall: Codable, Sendable, Identifiable, Equatable {
-    enum State: String, Codable, Sendable { case ringing, active, ended }
+    /// Outgoing calls stay `dialing` until they end: Android doesn't tell
+    /// ordinary apps when the other side answers.
+    enum State: String, Codable, Sendable { case ringing, dialing, active, ended }
     enum Direction: String, Codable, Sendable { case incoming, outgoing }
-    enum EndedReason: String, Codable, Sendable { case missed, declined, completed }
+    enum EndedReason: String, Codable, Sendable {
+        case missed, declined, completed
+        case noAnswer = "no_answer"
+    }
 
     let callId: String
     let direction: Direction
@@ -16,6 +21,8 @@ nonisolated struct PhoneCall: Codable, Sendable, Identifiable, Equatable {
     /// When the call was answered (phone clock, epoch ms).
     let startedAt: Int64?
     let endedReason: EndedReason?
+    /// Connected time from the phone's call log, sent when the call ends.
+    let talkSeconds: Int?
 
     var id: String { callId }
 

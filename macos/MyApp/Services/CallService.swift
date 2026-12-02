@@ -68,7 +68,7 @@ final class CallService {
     private func apply(_ call: PhoneCall) {
         log.info("Call \(call.state.rawValue, privacy: .public) (\(call.direction.rawValue, privacy: .public))")
         switch call.state {
-        case .ringing:
+        case .ringing, .dialing:
             current = call
             activeSince = nil
             panel.show()
@@ -77,7 +77,16 @@ final class CallService {
             current = call
             panel.show()
         case .ended:
-            let duration = activeSince.map { Date.now.timeIntervalSince($0) }
+            // A second "ended" for the same call carries the call-log talk time.
+            if let index = history.firstIndex(where: { $0.call.callId == call.callId }) {
+                let old = history[index]
+                history[index] = HistoryEntry(call: call, endedAt: old.endedAt,
+                                              duration: call.talkSeconds.map(TimeInterval.init) ?? old.duration)
+                return
+            }
+            // Prefer the phone's call log: it counts from pickup, which we
+            // can't see live for outgoing calls.
+            let duration = call.talkSeconds.map(TimeInterval.init) ?? activeSince.map { Date.now.timeIntervalSince($0) }
             history.insert(HistoryEntry(call: call, endedAt: .now, duration: duration), at: 0)
             if history.count > 50 { history.removeLast(history.count - 50) }
             if call.endedReason == .missed { onMissedCall?(call) }

@@ -158,6 +158,7 @@ struct CallPanelView: View {
         guard let call = service.current else { return "" }
         switch call.state {
         case .ringing: return call.direction == .incoming ? "Incoming call" : "Calling…"
+        case .dialing: return "Outgoing call"
         case .active: return "On call"
         case .ended: return "Ended"
         }
@@ -168,6 +169,9 @@ struct CallPanelView: View {
             let elapsed = Int(Date.now.timeIntervalSince(since))
             let time = String(format: "%d:%02d", elapsed / 60, elapsed % 60)
             return [time, call.secondaryText].compactMap { $0 }.joined(separator: " · ")
+        }
+        if call.state == .dialing {
+            return ["Calling…", call.secondaryText].compactMap { $0 }.joined(separator: " · ")
         }
         return call.secondaryText ?? (call.direction == .incoming ? "Mobile" : "Outgoing call")
     }
