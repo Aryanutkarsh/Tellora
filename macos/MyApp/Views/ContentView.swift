@@ -52,7 +52,7 @@ struct ContentView: View {
         } detail: {
             switch selection ?? .overview {
             case .overview:
-                OverviewView()
+                OverviewView(navigate: { selection = $0 })
             case .notifications:
                 NotificationsView()
             case .calls:

@@ -25,40 +25,6 @@ struct ConnectionDot: View {
     }
 }
 
-struct StatusCard: View {
-    let title: String
-    let value: String
-    var detail: String? = nil
-    let icon: String
-    let color: Color
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
-            Image(systemName: icon)
-                .font(.title2)
-                .foregroundStyle(color)
-
-            Text(title)
-                .font(.subheadline)
-                .foregroundStyle(.secondary)
-
-            Text(value)
-                .font(.headline)
-                .lineLimit(2)
-
-            if let detail {
-                Text(detail)
-                    .font(.caption)
-                    .foregroundStyle(.secondary)
-                    .lineLimit(3)
-            }
-        }
-        .frame(maxWidth: .infinity, minHeight: 120, alignment: .topLeading)
-        .padding(18)
-        .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 14))
-    }
-}
-
 struct PlaceholderView: View {
     let title: String
     let subtitle: String
