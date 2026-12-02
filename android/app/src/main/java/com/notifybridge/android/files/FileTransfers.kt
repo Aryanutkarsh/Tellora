@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 import java.io.File
 import java.io.FileOutputStream
@@ -188,7 +189,10 @@ object FileTransfers {
             BridgeClient.sendJson(OFFER, JSONObject()
                 .put("transferId", id).put("name", transfer.name)
                 .put("size", transfer.size).put("mimeType", transfer.mimeType))
-            val offset = accept.await()
+            // An old Mac app without file transfer never answers.
+            val offset = withTimeoutOrNull(20_000) { accept.await() }
+                ?: throw Rejected("The Mac didn't answer. Make sure NotifyBridge on the Mac is up to date.")
+                    .also { acceptWaiters.remove(id) }
             Log.i(TAG, "Sending ${transfer.name} from $offset")
             setStatus(id, Status.Transferring)
             acked[id] = offset

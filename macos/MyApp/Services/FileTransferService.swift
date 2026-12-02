@@ -197,9 +197,15 @@ final class FileTransferService {
             }
             try checkNotCancelled(id)
 
-            // Offer, then wait for the phone's offset.
+            // Offer, then wait for the phone's offset. An old phone app
+            // without file transfer never answers, so give up after 20 s.
             let offset = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Int64, Error>) in
                 acceptWaiters[id] = cont
+                Task { [weak self] in
+                    try? await Task.sleep(for: .seconds(20))
+                    self?.acceptWaiters.removeValue(forKey: id)?.resume(throwing: TransferError.rejected(
+                        "The phone didn't answer. Make sure NotifyBridge on the phone is up to date."))
+                }
                 Task {
                     do {
                         try await connection.sendToPhone(FileMessage.offer, FileOfferPayload(
