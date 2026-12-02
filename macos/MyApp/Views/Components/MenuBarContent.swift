@@ -34,6 +34,7 @@ struct MenuBarContent: View {
                 Divider()
                 let count = connection.notifications.items.count
                 Label(count == 1 ? "1 notification" : "\(count) notifications", systemImage: "bell")
+                RingButton()
                 if let call = connection.calls.current {
                     Label("\(call.displayName): \(call.state == .ringing ? "ringing" : "on call")",
                           systemImage: "phone.fill")

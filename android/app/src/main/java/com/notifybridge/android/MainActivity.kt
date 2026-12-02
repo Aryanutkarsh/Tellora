@@ -35,6 +35,7 @@ import com.notifybridge.android.calls.CallMonitor
 import com.notifybridge.android.clipboard.ClipboardSync
 import com.notifybridge.android.clipboard.ClipboardWatcher
 import com.notifybridge.android.files.FileTransfers
+import com.notifybridge.android.findphone.FindPhone
 import com.notifybridge.android.files.FileTransfers.isFinished
 import com.notifybridge.android.networking.BridgeClient
 import com.notifybridge.android.networking.Protocol
@@ -79,6 +80,12 @@ class MainActivity : ComponentActivity() {
                 NotifyBridgeApp()
             }
         }
+    }
+
+    /** Found it: opening NotifyBridge stops a "Ring Phone". */
+    override fun onResume() {
+        super.onResume()
+        if (FindPhone.isRinging) FindPhone.stop()
     }
 
     /** Leaving the app is the moment to check the clipboard watcher can see copies. */

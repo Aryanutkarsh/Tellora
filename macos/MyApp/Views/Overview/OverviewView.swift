@@ -131,6 +131,7 @@ private struct PhoneCard: View {
 
             if connection.state.isConnected, let status = connection.phoneStatus {
                 VStack(alignment: .trailing, spacing: 8) {
+                    RingButton()
                     BatteryGauge(level: status.battery, charging: status.charging)
                     if let network = status.network {
                         Text(network)
@@ -171,6 +172,24 @@ private struct PhoneCard: View {
         case .idle:
             return "Stopped. Restart it in Settings."
         }
+    }
+}
+
+/// "Ring Phone" / "Stop Ringing", for finding the phone.
+struct RingButton: View {
+    @Environment(ConnectionManager.self) private var connection
+
+    var body: some View {
+        Button {
+            connection.ringPhone(!connection.phoneRinging)
+        } label: {
+            Label(connection.phoneRinging ? "Stop Ringing" : "Ring Phone",
+                  systemImage: connection.phoneRinging ? "speaker.slash.fill" : "bell.and.waves.left.and.right")
+        }
+        .controlSize(.small)
+        .tint(connection.phoneRinging ? .red : nil)
+        .buttonStyle(.bordered)
+        .help("Plays a loud sound on the phone, even on silent")
     }
 }
 

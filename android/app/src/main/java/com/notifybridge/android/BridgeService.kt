@@ -9,6 +9,7 @@ import com.notifybridge.android.calls.CallMonitor
 import com.notifybridge.android.clipboard.ClipboardSendActivity
 import com.notifybridge.android.clipboard.ClipboardWatcher
 import com.notifybridge.android.files.FileTransfers
+import com.notifybridge.android.findphone.FindPhone
 import com.notifybridge.android.status.DeviceStatus
 import android.net.Uri
 import androidx.core.content.IntentCompat
@@ -38,6 +39,7 @@ class BridgeService : Service() {
         startForeground(1, notification("Looking for your Mac"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
 
         FileTransfers.init(this, scope)
+        FindPhone.init(this)
         BridgeClient.start(this, scope)
         CallMonitor.start(this)
         ClipboardWatcher.start(this, scope)
@@ -82,6 +84,7 @@ class BridgeService : Service() {
             .build()
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == FindPhone.ACTION_STOP) FindPhone.stop()
         if (intent?.action == ACTION_SEND_FILES) {
             val uris = IntentCompat.getParcelableArrayListExtra(intent, EXTRA_URIS, Uri::class.java).orEmpty()
             FileTransfers.enqueue(uris)
@@ -95,6 +98,7 @@ class BridgeService : Service() {
         CallMonitor.stop()
         ClipboardWatcher.stop(this)
         DeviceStatus.stop()
+        FindPhone.stop()
         scope.cancel()
         super.onDestroy()
     }

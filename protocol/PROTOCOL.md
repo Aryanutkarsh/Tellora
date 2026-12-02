@@ -225,6 +225,19 @@ Sent right after authentication and whenever any value changes (the phone
 listens to `ACTION_BATTERY_CHANGED`). `network` needs `READ_PHONE_STATE`
 and is null without it.
 
+## Find my phone (sealed)
+
+| Type | Direction | Payload |
+|---|---|---|
+| `find_phone` | Mac → phone | `{"ring": true}` to start, `{"ring": false}` to stop |
+| `find_phone_state` | phone → Mac | `{"ringing": bool}` whenever ringing starts or stops |
+
+The phone plays the default alarm sound (`USAGE_ALARM`, which sounds in
+silent and vibrate mode) with the alarm volume raised to maximum, vibrates,
+and shows a notification with **Stop**. It stops on `ring: false`, on Stop,
+when NotifyBridge is opened, or after 60 s, and then restores the alarm
+volume. Do Not Disturb settings that silence alarms still apply.
+
 ## Notifications (sealed)
 
 Requires **Notification access** on the phone (Settings → Notifications →
@@ -261,6 +274,9 @@ notification except ongoing, foreground-service, group-summary and its own.
 | `actions[].reply` | The action takes free-form text. |
 | `alert` | This post would alert on the phone: not "alert once", channel importance ≥ default. The Mac shows a banner when content is new or changed and `alert` isn't false. |
 | `latestMessage` | Chats only: the newest message line (banner text); otherwise null. |
+
+Muting apps is Mac-side only: the phone sends everything, and the Mac hides
+apps the user turned off (no banner, not listed, not counted).
 
 ### Messages
 

@@ -7,8 +7,24 @@ import os
 @Observable
 final class NotificationService {
 
-    /// Newest first.
-    private(set) var items: [PhoneNotification] = []
+    /// Every notification from the phone, newest first, including muted apps.
+    private(set) var allItems: [PhoneNotification] = []
+    /// What the Mac shows: newest first, without muted apps.
+    var items: [PhoneNotification] { allItems.filter { !mutedApps.contains($0.packageName) } }
+
+    /// Apps whose notifications the Mac hides (package names). Saved.
+    private(set) var mutedApps: Set<String> = Set(UserDefaults.standard.stringArray(forKey: "mutedApps") ?? [])
+    /// Every app that has sent a notification: package name → app name. Saved.
+    private(set) var knownApps: [String: String] =
+        UserDefaults.standard.dictionary(forKey: "knownApps") as? [String: String] ?? [:]
+
+    /// Banners when the phone's battery is low or full.
+    var batteryAlertsEnabled: Bool {
+        get { access(keyPath: \.batteryAlertsEnabled); return UserDefaults.standard.object(forKey: "batteryAlerts") as? Bool ?? true }
+        set { withMutation(keyPath: \.batteryAlertsEnabled) { UserDefaults.standard.set(newValue, forKey: "batteryAlerts") } }
+    }
+    @ObservationIgnored private var lowBatteryAlerted = false
+    @ObservationIgnored private var fullBatteryAlerted = false
     /// Whether Notification access is on, on the phone. Nil until the phone says.
     private(set) var accessGranted: Bool?
     /// True while the list is from an earlier connection.
@@ -43,31 +59,34 @@ final class NotificationService {
             case NotificationMessage.list:
                 let list = try MessageCodec.payload(NotificationListPayload.self, from: raw)
                 accessGranted = list.access
-                items = list.notifications.sorted { $0.postedAt > $1.postedAt }
+                allItems = list.notifications.sorted { $0.postedAt > $1.postedAt }
+                remember(allItems)
                 isStale = false
                 // Banners belong to the current list only.
-                banners.removeAll(except: Set(items.map(\.key)))
+                banners.removeAll(except: Set(allItems.map(\.key)))
                 log.info("Received \(list.notifications.count) notifications")
 
             case NotificationMessage.posted:
                 let n = try MessageCodec.payload(NotificationPostedPayload.self, from: raw).notification
-                let previous = items.first { $0.key == n.key }
-                items.removeAll { $0.key == n.key }
-                items.insert(n, at: 0)
+                let previous = allItems.first { $0.key == n.key }
+                allItems.removeAll { $0.key == n.key }
+                allItems.insert(n, at: 0)
+                remember([n])
                 accessGranted = true
                 // Banner like the phone alerts: new notifications, and updates
                 // with new content (chat apps add messages to one notification),
                 // unless the phone itself stays quiet for it.
                 let contentChanged = previous == nil || previous?.text != n.text || previous?.title != n.title
                 let showBanner = bannersEnabled && contentChanged && n.alert != false
+                    && !mutedApps.contains(n.packageName)
                 if showBanner { banners.show(n, icon: icon(for: n)) }
                 log.info("Posted \(n.appName, privacy: .public): \(previous == nil ? "new" : "updated"), banner: \(showBanner)")
 
             case NotificationMessage.removed:
                 let key = try MessageCodec.payload(NotificationKeyPayload.self, from: raw).key
-                items.removeAll { $0.key == key }
+                allItems.removeAll { $0.key == key }
                 banners.remove(key: key)
-                log.info("Removed a notification; \(self.items.count) left")
+                log.info("Removed a notification; \(self.allItems.count) left")
 
             case NotificationMessage.actionResult:
                 let result = try MessageCodec.payload(NotificationActionResultPayload.self, from: raw)
@@ -86,13 +105,62 @@ final class NotificationService {
     }
 
     func phoneDisconnected() {
-        isStale = !items.isEmpty
+        isStale = !allItems.isEmpty
+    }
+
+    // MARK: - Muting apps
+
+    func isMuted(_ packageName: String) -> Bool { mutedApps.contains(packageName) }
+
+    func setMuted(_ packageName: String, _ muted: Bool) {
+        if muted {
+            mutedApps.insert(packageName)
+            // Take down banners already showing for that app.
+            for n in allItems where n.packageName == packageName { banners.remove(key: n.key) }
+        } else {
+            mutedApps.remove(packageName)
+        }
+        UserDefaults.standard.set(Array(mutedApps), forKey: "mutedApps")
+    }
+
+    /// Records app names so they can be muted later, even with no notification showing.
+    private func remember(_ notifications: [PhoneNotification]) {
+        var changed = false
+        for n in notifications where knownApps[n.packageName] != n.appName {
+            knownApps[n.packageName] = n.appName
+            changed = true
+        }
+        if changed { UserDefaults.standard.set(knownApps, forKey: "knownApps") }
+    }
+
+    /// The app's icon, if any of its notifications carried one this session.
+    func icon(forApp packageName: String) -> NSImage? { icons[packageName] }
+
+    // MARK: - Battery alerts
+
+    /// Banner once when the phone runs low (≤ 15 %, not charging) and once when it's full.
+    func phoneStatusChanged(_ status: DeviceStatusPayload?, phoneName: String) {
+        guard let status else { return }
+        if status.charging || status.battery > 20 { lowBatteryAlerted = false }
+        if !status.charging || status.battery < 95 { fullBatteryAlerted = false }
+        guard batteryAlertsEnabled else { return }
+
+        if !status.charging && status.battery <= 15 && !lowBatteryAlerted {
+            lowBatteryAlerted = true
+            banners.showSimple(id: "battery-low", title: "Phone battery low",
+                               body: "\(phoneName) is at \(status.battery)%. Plug it in soon.")
+        }
+        if status.charging && status.battery >= 100 && !fullBatteryAlerted {
+            fullBatteryAlerted = true
+            banners.showSimple(id: "battery-full", title: "Phone fully charged",
+                               body: "\(phoneName) is at 100%. You can unplug it.")
+        }
     }
 
     // MARK: - To the phone
 
     func dismiss(_ notification: PhoneNotification) {
-        items.removeAll { $0.key == notification.key }
+        allItems.removeAll { $0.key == notification.key }
         banners.remove(key: notification.key)
         send(NotificationMessage.dismiss, NotificationKeyPayload(key: notification.key))
     }
@@ -122,6 +190,11 @@ final class NotificationService {
         guard bannersEnabled else { return }
         banners.showSimple(id: "file-\(UUID().uuidString)", title: "File received from phone",
                            body: "\(name) · saved to Downloads › NotifyBridge")
+    }
+
+    /// A plain banner (no actions).
+    func showBanner(title: String, body: String) {
+        banners.showSimple(id: UUID().uuidString, title: title, body: body)
     }
 
     func showMissedCall(_ call: PhoneCall) {

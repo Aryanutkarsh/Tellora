@@ -106,6 +106,21 @@ nonisolated struct DeviceStatusPayload: Codable, Sendable, Equatable {
     let network: String?
 }
 
+/// `find_phone`: Mac → phone, start or stop ringing.
+nonisolated struct FindPhoneRingPayload: Codable, Sendable {
+    let ring: Bool
+}
+
+/// `find_phone_state`: phone → Mac, whether it's ringing now.
+nonisolated struct FindPhoneStatePayload: Codable, Sendable {
+    let ringing: Bool
+}
+
+nonisolated enum FindPhoneMessage {
+    static let ring = "find_phone"
+    static let state = "find_phone_state"
+}
+
 /// `error`: reports a problem with a received message (`re` points to it).
 nonisolated struct ErrorPayload: Codable, Sendable {
     var code: String

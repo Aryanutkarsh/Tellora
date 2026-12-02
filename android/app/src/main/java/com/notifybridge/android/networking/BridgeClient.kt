@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import com.notifybridge.android.calls.CallMonitor
 import com.notifybridge.android.clipboard.ClipboardSync
 import com.notifybridge.android.files.FileTransfers
+import com.notifybridge.android.findphone.FindPhone
 import com.notifybridge.android.status.DeviceStatus
 import com.notifybridge.android.notifications.NotifyListener
 import com.notifybridge.android.pairing.PairingOffer
@@ -429,6 +430,8 @@ object BridgeClient {
             Protocol.Type.CLIPBOARD_ACK -> Unit
 
             in FileTransfers.MESSAGE_TYPES -> FileTransfers.handleJson(message.type, message.payload)
+
+            FindPhone.RING -> FindPhone.handle(message.payload)
 
             Protocol.Type.CALL_ACTION -> {
                 val action = message.payload.optString("action")

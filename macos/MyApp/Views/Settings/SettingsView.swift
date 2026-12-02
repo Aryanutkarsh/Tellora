@@ -7,6 +7,7 @@ struct SettingsView: View {
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var launchError: String?
     @State private var macAddress = NetworkInfo.primaryIPv4()
+    @State private var choosingApps = false
 
     var body: some View {
         @Bindable var notifications = connection.notifications
@@ -40,6 +41,10 @@ struct SettingsView: View {
 
             Section("Notifications") {
                 Toggle("Show banners for phone notifications", isOn: $notifications.bannersEnabled)
+                LabeledContent("Apps on the Mac") {
+                    Button("Choose Apps…") { choosingApps = true }
+                }
+                Toggle("Alert when the phone's battery is low or full", isOn: $notifications.batteryAlertsEnabled)
             }
 
             Section("CallBridge") {
@@ -67,6 +72,9 @@ struct SettingsView: View {
             }
         }
         .formStyle(.grouped)
+        .sheet(isPresented: $choosingApps) {
+            NotificationAppsSheet().environment(connection)
+        }
         .navigationTitle("Settings")
         .onAppear {
             launchAtLogin = SMAppService.mainApp.status == .enabled

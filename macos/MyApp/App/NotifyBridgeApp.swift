@@ -2,15 +2,9 @@ import SwiftUI
 
 @main
 struct NotifyBridgeApp: App {
-    @State private var connection: ConnectionManager
+    @NSApplicationDelegateAdaptor(AppDelegate.self) private var appDelegate
+    @State private var connection = ConnectionManager.shared
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
-
-    init() {
-        let connection = ConnectionManager(pairing: PairingStore())
-        // Start serving right away, even if launched at login with no window.
-        connection.start()
-        _connection = State(initialValue: connection)
-    }
 
     var body: some Scene {
         WindowGroup("NotifyBridge", id: "main") {
@@ -18,6 +12,8 @@ struct NotifyBridgeApp: App {
                 .environment(connection)
         }
         .defaultSize(width: 1000, height: 680)
+        // Files opened with NotifyBridge are sent, not shown in a new window.
+        .handlesExternalEvents(matching: [])
 
         Settings {
             SettingsView()

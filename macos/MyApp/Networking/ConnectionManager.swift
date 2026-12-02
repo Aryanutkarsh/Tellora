@@ -31,6 +31,8 @@ final class ConnectionManager {
     private(set) var activity: [ActivityEntry] = []
     /// The connected phone's battery and network, from `device_status`.
     private(set) var phoneStatus: DeviceStatusPayload?
+    /// True while the phone is ringing because of "Ring Phone".
+    private(set) var phoneRinging = false
 
     let pairing: PairingStore
     let notifications: NotificationService
@@ -70,6 +72,14 @@ final class ConnectionManager {
     /// Every open session, including ones not yet authenticated.
     @ObservationIgnored private var sessions: [ObjectIdentifier: Session] = [:]
     @ObservationIgnored private let log = Logger(subsystem: "com.notifybridge.mac", category: "connection")
+
+    /// The app's one connection, shared with the app delegate (Finder "Send to Phone").
+    static let shared: ConnectionManager = {
+        let connection = ConnectionManager(pairing: PairingStore())
+        // Start serving right away, even if launched at login or by a Finder service.
+        connection.start()
+        return connection
+    }()
 
     init(pairing: PairingStore,
          notifications: NotificationService = NotificationService(),
@@ -254,6 +264,7 @@ final class ConnectionManager {
         phone = nil
         connectedSince = nil
         phoneStatus = nil
+        phoneRinging = false
         notifications.phoneDisconnected()
         calls.phoneDisconnected()
         clipboard.phoneDisconnected()
@@ -404,6 +415,9 @@ final class ConnectionManager {
         case .other(let header, let raw):
             if header.type == "device_status" {
                 phoneStatus = try? MessageCodec.payload(DeviceStatusPayload.self, from: raw)
+                notifications.phoneStatusChanged(phoneStatus, phoneName: phone?.deviceName ?? "Your phone")
+            } else if header.type == FindPhoneMessage.state {
+                phoneRinging = (try? MessageCodec.payload(FindPhoneStatePayload.self, from: raw))?.ringing ?? false
             } else if !notifications.handle(type: header.type, raw: raw),
                !calls.handle(type: header.type, raw: raw),
                !clipboard.handle(type: header.type, raw: raw),
@@ -464,6 +478,18 @@ final class ConnectionManager {
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             session.connection.enqueue(frame, binary: true) { error in
                 if let error { cont.resume(throwing: error) } else { cont.resume() }
+            }
+        }
+    }
+
+    /// Makes the phone ring loudly (even on silent) so you can find it, or stops it.
+    func ringPhone(_ ring: Bool) {
+        Task {
+            do {
+                try await sendToPhone(FindPhoneMessage.ring, FindPhoneRingPayload(ring: ring))
+                phoneRinging = ring
+            } catch {
+                record("Couldn't reach the phone: \(error.localizedDescription)")
             }
         }
     }

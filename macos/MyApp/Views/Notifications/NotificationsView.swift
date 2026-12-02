@@ -2,6 +2,7 @@ import SwiftUI
 
 struct NotificationsView: View {
     @Environment(ConnectionManager.self) private var connection
+    @State private var choosingApps = false
 
     private var service: NotificationService { connection.notifications }
 
@@ -34,7 +35,16 @@ struct NotificationsView: View {
         }
         .navigationTitle("Notifications")
         .navigationSubtitle(service.items.isEmpty ? "" : "\(service.items.count) on your phone")
+        .sheet(isPresented: $choosingApps) { NotificationAppsSheet() }
         .toolbar {
+            ToolbarItem {
+                Button {
+                    choosingApps = true
+                } label: {
+                    Label("Apps", systemImage: "line.3.horizontal.decrease.circle")
+                }
+                .help("Choose which apps show on the Mac")
+            }
             ToolbarItem {
                 Toggle(isOn: $service.bannersEnabled) {
                     Label("Banners", systemImage: service.bannersEnabled ? "bell.badge" : "bell.slash")
@@ -155,6 +165,14 @@ private struct NotificationCard: View {
         .padding(14)
         .background(.quaternary.opacity(hovering ? 0.55 : 0.4), in: RoundedRectangle(cornerRadius: 12))
         .onHover { hovering = $0 }
+        .contextMenu {
+            Button("Mute \(notification.appName) on the Mac") {
+                service.setMuted(notification.packageName, true)
+            }
+            if notification.clearable && interactive {
+                Button("Dismiss on Phone") { service.dismiss(notification) }
+            }
+        }
     }
 
     private var appIcon: some View {
