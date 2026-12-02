@@ -84,7 +84,10 @@ your two devices have.
 | **Notifications** | Appear as Mac banners. Reply or dismiss from the banner or the Notifications screen. |
 | **Calls** | A panel appears on the Mac: **Answer** or **Decline**. The audio stays on the phone (use its speaker or earbuds). |
 | **Clipboard** | Copy on the Mac, paste on the phone. Automatic. From the phone: select text → **Send to Mac** (or Share → Send to Mac). |
-| **Files** | Mac → phone: drag files onto **File Transfer**. Phone → Mac: Share → **Send file to Mac**. Files arrive in *Downloads/NotifyBridge* on both. |
+| **Files** | Mac → phone: drag files onto **File Transfer**, or in Finder right-click → **Services → Send to Phone** (or Open With → NotifyBridge, or drop on the Dock icon). Phone → Mac: Share → **Send file to Mac**. Files arrive in *Downloads/NotifyBridge* on both. |
+| **Too many notifications?** | Right-click a notification → **Mute … on the Mac**, or Notifications → filter button to pick apps. They still show on the phone. |
+| **Find my phone** | **Ring Phone** on the Overview or in the menu bar. It rings loudly even on silent; tap **Stop** on the phone or open NotifyBridge. |
+| **Battery** | The phone's battery and 4G/5G show on the Overview and in the menu bar. You get a banner at 15% and when fully charged. |
 
 ## Optional: automatic phone → Mac clipboard
 
@@ -132,6 +135,9 @@ Good to know:
   may close.
 
 ## If something doesn't work
+
+- **"Send to Phone" isn't in the right-click menu**: System Settings → Keyboard
+  → Keyboard Shortcuts → Services → Files and Folders → tick **Send to Phone**.
 
 - **"Mac not found"**: both devices must be on the same network. Some public
   or office Wi-Fi blocks devices from talking to each other; use the phone's
