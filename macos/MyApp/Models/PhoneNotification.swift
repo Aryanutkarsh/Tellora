@@ -1,0 +1,72 @@
+import Foundation
+
+/// One Android notification, as the phone sends it (see PROTOCOL.md,
+/// "Notifications").
+nonisolated struct PhoneNotification: Codable, Sendable, Identifiable, Equatable {
+    struct Action: Codable, Sendable, Equatable, Identifiable {
+        let index: Int
+        let title: String
+        /// True if the action takes typed text (a reply).
+        let reply: Bool
+        var id: Int { index }
+    }
+
+    /// Android's notification key; unique while the notification exists.
+    let key: String
+    let packageName: String
+    let appName: String
+    let title: String
+    let text: String
+    /// Milliseconds since the Unix epoch.
+    let postedAt: Int64
+    /// False for notifications the user can't swipe away on the phone.
+    let clearable: Bool
+    /// The app's icon: a base64 PNG, or nil.
+    let icon: String?
+    let actions: [Action]
+
+    var id: String { key }
+    var date: Date { Date(timeIntervalSince1970: TimeInterval(postedAt) / 1000) }
+    var replyAction: Action? { actions.first { $0.reply } }
+    var buttonActions: [Action] { actions.filter { !$0.reply } }
+}
+
+// MARK: - Wire payloads
+
+nonisolated struct NotificationListPayload: Codable, Sendable {
+    /// False if Notification access is off on the phone.
+    let access: Bool
+    let notifications: [PhoneNotification]
+}
+
+nonisolated struct NotificationPostedPayload: Codable, Sendable {
+    let notification: PhoneNotification
+}
+
+nonisolated struct NotificationKeyPayload: Codable, Sendable {
+    let key: String
+}
+
+nonisolated struct NotificationActionPayload: Codable, Sendable {
+    let key: String
+    let actionIndex: Int
+    /// Reply text, for reply actions.
+    let text: String?
+}
+
+nonisolated struct NotificationActionResultPayload: Codable, Sendable {
+    let key: String
+    /// -1 for a dismiss.
+    let actionIndex: Int
+    let ok: Bool
+    let message: String?
+}
+
+nonisolated enum NotificationMessage {
+    static let list = "notification_list"
+    static let posted = "notification_posted"
+    static let removed = "notification_removed"
+    static let dismiss = "notification_dismiss"
+    static let action = "notification_action"
+    static let actionResult = "notification_action_result"
+}

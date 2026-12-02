@@ -31,6 +31,7 @@ final class ConnectionManager {
     private(set) var activity: [ActivityEntry] = []
 
     let pairing: PairingStore
+    let notifications: NotificationService
 
     // MARK: Timing
 
@@ -65,8 +66,10 @@ final class ConnectionManager {
     @ObservationIgnored private var sessions: [ObjectIdentifier: Session] = [:]
     @ObservationIgnored private let log = Logger(subsystem: "com.notifybridge.mac", category: "connection")
 
-    init(pairing: PairingStore) {
+    init(pairing: PairingStore, notifications: NotificationService = NotificationService()) {
         self.pairing = pairing
+        self.notifications = notifications
+        notifications.connection = self
     }
 
     // MARK: - Control
@@ -188,6 +191,7 @@ final class ConnectionManager {
         current = nil
         phone = nil
         connectedSince = nil
+        notifications.phoneDisconnected()
     }
 
     private func runSession(_ session: Session) async {
@@ -230,6 +234,7 @@ final class ConnectionManager {
         current = nil
         phone = nil
         connectedSince = nil
+        notifications.phoneDisconnected()
         record(reason)
         log.notice("Session with \(host, privacy: .public) ended: \(reason, privacy: .public)")
         if listener != nil { state = .waitingForPhone }
@@ -360,8 +365,10 @@ final class ConnectionManager {
             session.awaitingPongSince = nil
         case .error(let error, _):
             record("Phone reported an error: \(error.message) (\(error.code)).")
-        case .unknown(let header):
-            log.info("Unhandled message type \(header.type, privacy: .public)")
+        case .other(let header, let raw):
+            if !notifications.handle(type: header.type, raw: raw) {
+                log.info("Unhandled message type \(header.type, privacy: .public)")
+            }
         default:
             log.info("Ignoring unexpected message after authentication")
         }
@@ -391,9 +398,27 @@ final class ConnectionManager {
 
     private func sendSealed<P: Codable & Sendable>(_ type: MessageType, _ payload: P, re: String? = nil,
                                                     to session: Session) async throws {
+        try await sendSealed(typeName: type.rawValue, payload, re: re, to: session)
+    }
+
+    /// Seals and hands the frame to the connection without suspending in
+    /// between, so sequence numbers always go out in order.
+    private func sendSealed<P: Codable & Sendable>(typeName: String, _ payload: P, re: String? = nil,
+                                                    to session: Session) async throws {
         guard let channel = session.channel else { throw ConnectionError.notAuthenticated }
-        let inner = try MessageCodec.encode(Envelope(type: type, payload: payload, re: re))
-        try await sendPlain(.sealed, try channel.seal(inner), to: session)
+        let inner = try MessageCodec.encode(Envelope(typeName: typeName, payload: payload, re: re))
+        let outer = try MessageCodec.encode(Envelope(type: .sealed, payload: try channel.seal(inner)))
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            session.connection.enqueue(outer) { error in
+                if let error { cont.resume(throwing: error) } else { cont.resume() }
+            }
+        }
+    }
+
+    /// Sends a feature message to the connected phone.
+    func sendToPhone<P: Codable & Sendable>(_ type: String, _ payload: P) async throws {
+        guard let session = current else { throw ConnectionError.notConnected }
+        try await sendSealed(typeName: type, payload, to: session)
     }
 
     // MARK: - Helpers
@@ -423,6 +448,7 @@ enum ConnectionError: LocalizedError {
     case heartbeatTimedOut
     case notAPhone(String)
     case replaced
+    case notConnected
 
     var errorDescription: String? {
         switch self {
@@ -433,6 +459,7 @@ enum ConnectionError: LocalizedError {
         case .heartbeatTimedOut: "The phone stopped responding."
         case .notAPhone(let platform): "A \(platform) client tried to connect as the phone."
         case .replaced: "A newer connection from the phone replaced this one."
+        case .notConnected: "The phone isn't connected."
         }
     }
 }

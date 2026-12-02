@@ -30,10 +30,10 @@ struct OverviewView: View {
                         color: connection.state.tint
                     )
                     StatusCard(
-                        title: "CallBridge",
-                        value: "Not available yet",
-                        icon: "phone",
-                        color: .secondary
+                        title: "Notifications",
+                        value: notificationSummary,
+                        icon: "bell",
+                        color: connection.notifications.items.isEmpty ? .secondary : .blue
                     )
                 }
 
@@ -51,6 +51,13 @@ struct OverviewView: View {
     }
 
     // MARK: - Sections
+
+    private var notificationSummary: String {
+        let service = connection.notifications
+        if service.accessGranted == false { return "Access off on phone" }
+        let count = service.items.count
+        return count == 1 ? "1 notification" : "\(count) notifications"
+    }
 
     private var connectionDetail: String? {
         switch connection.state {

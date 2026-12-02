@@ -22,6 +22,14 @@ object Protocol {
         const val PING = "ping"
         const val PONG = "pong"
         const val ERROR = "error"
+
+        // Notifications
+        const val NOTIFICATION_LIST = "notification_list"
+        const val NOTIFICATION_POSTED = "notification_posted"
+        const val NOTIFICATION_REMOVED = "notification_removed"
+        const val NOTIFICATION_DISMISS = "notification_dismiss"
+        const val NOTIFICATION_ACTION = "notification_action"
+        const val NOTIFICATION_ACTION_RESULT = "notification_action_result"
     }
 
     object ErrorCode {

@@ -39,14 +39,20 @@ nonisolated final class PhoneConnection: Sendable {
     }
 
     func send(_ text: String) async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            enqueue(text) { error in
+                if let error { cont.resume(throwing: error) } else { cont.resume() }
+            }
+        }
+    }
+
+    /// Hands a frame to the connection right away. Frames go out in the
+    /// order they're enqueued, which sealed messages depend on.
+    func enqueue(_ text: String, completion: @escaping @Sendable (Error?) -> Void) {
         let metadata = NWProtocolWebSocket.Metadata(opcode: .text)
         let context = NWConnection.ContentContext(identifier: "text", metadata: [metadata])
-        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
-            connection.send(content: Data(text.utf8), contentContext: context, isComplete: true,
-                            completion: .contentProcessed { error in
-                if let error { cont.resume(throwing: error) } else { cont.resume() }
-            })
-        }
+        connection.send(content: Data(text.utf8), contentContext: context, isComplete: true,
+                        completion: .contentProcessed { error in completion(error) })
     }
 
     /// Waits for the next text frame. Throws when the connection closes or fails.

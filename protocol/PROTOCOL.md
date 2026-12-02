@@ -215,6 +215,53 @@ Empty payload. `re` must be the `ping`'s `id`.
 | `auth_failed` | The proof didn't match. |
 | `not_a_phone` | Sent by the Mac when a non-Android client says `hello`; the connection closes. |
 
+## Notifications (sealed)
+
+Requires **Notification access** on the phone (Settings → Notifications →
+Device & app notifications → NotifyBridge). The phone forwards every
+notification except ongoing, foreground-service, group-summary and its own.
+
+### Notification object
+
+```json
+{
+  "key": "0|com.whatsapp|1|…",
+  "packageName": "com.whatsapp",
+  "appName": "WhatsApp",
+  "title": "Alex",
+  "text": "Are we still on for 7?",
+  "postedAt": 1764700000000,
+  "clearable": true,
+  "icon": "<base64 PNG, 96×96, or null>",
+  "actions": [
+    {"index": 0, "title": "Reply", "reply": true},
+    {"index": 1, "title": "Mark as read", "reply": false}
+  ]
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `key` | Android's notification key. Unique while the notification exists; a repost with the same key replaces it. |
+| `text` | Big text if present, else text. For chats: the last 5 messages, one per line, with `Sender: ` prefixes in group chats. |
+| `clearable` | False for notifications that can't be swiped away. |
+| `actions[].index` | Index into the Android notification's actions; send it back in `notification_action`. |
+| `actions[].reply` | The action takes free-form text. |
+
+### Messages
+
+| Type | Direction | Payload |
+|---|---|---|
+| `notification_list` | phone → Mac | `{"access": bool, "notifications": [Notification]}`. Sent right after authentication and when access is turned on. Replaces the Mac's whole list. |
+| `notification_posted` | phone → Mac | `{"notification": Notification}`: new or updated. |
+| `notification_removed` | phone → Mac | `{"key": "…"}` |
+| `notification_dismiss` | Mac → phone | `{"key": "…"}`: dismiss it on the phone. |
+| `notification_action` | Mac → phone | `{"key": "…", "actionIndex": 1, "text": "optional reply text"}`: runs the action; with `text`, fills its reply field. |
+| `notification_action_result` | phone → Mac | `{"key", "actionIndex", "ok": bool, "message": "error or null"}`. Always sent for actions; for dismissals only on failure (`actionIndex: -1`). |
+
+While disconnected, the phone drops updates; the next `notification_list`
+brings the Mac back in sync.
+
 ## Planned message types (not implemented)
 
 These names are reserved. Their schemas will be added here as each feature
@@ -223,7 +270,6 @@ is built.
 | Phase | Types |
 |---|---|
 | Status | `device_status` |
-| Notifications | `notification_received`, `notification_removed`, `notification_dismiss`, `notification_reply`, `notification_action` |
 | CallBridge | `incoming_call`, `call_state`, `answer_call`, `reject_call`, `end_call` |
 | Clipboard | `clipboard_update` |
 | Files | `file_transfer_request`, `file_transfer_progress`, `file_transfer_complete` |

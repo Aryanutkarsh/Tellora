@@ -1,0 +1,229 @@
+package com.notifybridge.android.notifications
+
+import android.app.ActivityOptions
+import android.app.Notification
+import android.app.RemoteInput
+import android.content.ComponentName
+import android.content.Context
+import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.Canvas
+import android.graphics.drawable.Drawable
+import android.os.Build
+import android.os.Bundle
+import android.provider.Settings
+import android.service.notification.NotificationListenerService
+import android.service.notification.StatusBarNotification
+import android.util.Base64
+import android.util.Log
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import com.notifybridge.android.networking.BridgeClient
+import com.notifybridge.android.networking.Protocol
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.util.concurrent.ConcurrentHashMap
+
+/**
+ * Reads the phone's notifications and forwards them to the Mac, and carries
+ * out the Mac's dismiss / action / reply requests. Needs "Notification
+ * access" (Settings → Notifications → Device & app notifications).
+ */
+class NotifyListener : NotificationListenerService() {
+
+    companion object {
+        private const val TAG = "NotifyBridge"
+        private const val ICON_SIZE = 96
+
+        @Volatile
+        var instance: NotifyListener? = null
+            private set
+
+        private val appNames = ConcurrentHashMap<String, String>()
+        private val appIcons = ConcurrentHashMap<String, String>()
+
+        fun isEnabled(context: Context): Boolean =
+            NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
+
+        /** Opens the system screen where the user grants notification access. */
+        fun accessSettingsIntent(context: Context): Intent =
+            if (Build.VERSION.SDK_INT >= 30) {
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_DETAIL_SETTINGS).putExtra(
+                    Settings.EXTRA_NOTIFICATION_LISTENER_COMPONENT_NAME,
+                    ComponentName(context, NotifyListener::class.java).flattenToString()
+                )
+            } else {
+                Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
+            }
+
+        /** Payload for `notification_list`: every current notification. */
+        fun snapshot(context: Context): JSONObject {
+            val listener = instance
+            val list = JSONArray()
+            if (listener != null) {
+                val active = try { listener.activeNotifications } catch (e: Exception) { null }
+                active?.sortedByDescending { it.postTime }?.forEach { sbn -> listener.toJson(sbn)?.let(list::put) }
+            }
+            return JSONObject()
+                .put("access", listener != null && isEnabled(context))
+                .put("notifications", list)
+        }
+
+        fun dismiss(key: String): String? {
+            val listener = instance ?: return "Notification access is off on the phone."
+            return try {
+                listener.cancelNotification(key)
+                null
+            } catch (e: Exception) {
+                e.message ?: "Couldn't dismiss the notification."
+            }
+        }
+
+        /** Runs action [index] of notification [key]; with [text], fills its reply field. Returns an error or null. */
+        fun perform(key: String, index: Int, text: String?): String? {
+            val listener = instance ?: return "Notification access is off on the phone."
+            val sbn = try {
+                listener.activeNotifications.firstOrNull { it.key == key }
+            } catch (e: Exception) {
+                null
+            } ?: return "The notification is no longer on the phone."
+            val action = sbn.notification.actions?.getOrNull(index) ?: return "That action is no longer available."
+
+            return try {
+                val options = if (Build.VERSION.SDK_INT >= 34) {
+                    ActivityOptions.makeBasic()
+                        .setPendingIntentBackgroundActivityStartMode(ActivityOptions.MODE_BACKGROUND_ACTIVITY_START_ALLOWED)
+                        .toBundle()
+                } else null
+
+                if (text != null) {
+                    val inputs = action.remoteInputs?.filter { it.allowFreeFormInput }.orEmpty()
+                    if (inputs.isEmpty()) return "That action doesn't take a reply."
+                    val results = Bundle().apply { inputs.forEach { putCharSequence(it.resultKey, text) } }
+                    val fillIn = Intent()
+                    RemoteInput.addResultsToIntent(inputs.toTypedArray(), fillIn, results)
+                    action.actionIntent.send(listener, 0, fillIn, null, null, null, options)
+                } else {
+                    action.actionIntent.send(listener, 0, null, null, null, null, options)
+                }
+                null
+            } catch (e: Exception) {
+                Log.w(TAG, "Action failed: $e")
+                e.message ?: "The app refused the action."
+            }
+        }
+    }
+
+    override fun onListenerConnected() {
+        instance = this
+        Log.i(TAG, "Notification listener connected")
+        BridgeClient.sendIfConnected(Protocol.Type.NOTIFICATION_LIST, snapshot(this))
+    }
+
+    override fun onListenerDisconnected() {
+        if (instance === this) instance = null
+        Log.i(TAG, "Notification listener disconnected")
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification) {
+        val json = toJson(sbn) ?: return
+        BridgeClient.sendIfConnected(Protocol.Type.NOTIFICATION_POSTED, JSONObject().put("notification", json))
+    }
+
+    override fun onNotificationRemoved(sbn: StatusBarNotification) {
+        if (sbn.packageName == packageName) return
+        BridgeClient.sendIfConnected(Protocol.Type.NOTIFICATION_REMOVED, JSONObject().put("key", sbn.key))
+    }
+
+    // MARK: Conversion
+
+    /** Ongoing, foreground-service, group-summary and our own notifications stay on the phone. */
+    private fun shouldForward(sbn: StatusBarNotification): Boolean {
+        if (sbn.packageName == packageName) return false
+        val flags = sbn.notification.flags
+        if (flags and Notification.FLAG_ONGOING_EVENT != 0) return false
+        if (flags and Notification.FLAG_FOREGROUND_SERVICE != 0) return false
+        if (flags and Notification.FLAG_GROUP_SUMMARY != 0) return false
+        return true
+    }
+
+    fun toJson(sbn: StatusBarNotification): JSONObject? {
+        if (!shouldForward(sbn)) return null
+        val n = sbn.notification
+        val extras = n.extras
+        val title = (extras.getCharSequence(Notification.EXTRA_TITLE_BIG)
+            ?: extras.getCharSequence(Notification.EXTRA_TITLE))?.toString()?.trim()
+        val text = (messagingText(n)
+            ?: (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
+                ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString())?.trim()
+        if (title.isNullOrEmpty() && text.isNullOrEmpty()) return null
+
+        val actions = JSONArray()
+        n.actions?.forEachIndexed { index, action ->
+            val actionTitle = action.title?.toString()?.trim()
+            if (!actionTitle.isNullOrEmpty()) {
+                actions.put(
+                    JSONObject()
+                        .put("index", index)
+                        .put("title", actionTitle)
+                        .put("reply", action.remoteInputs?.any { it.allowFreeFormInput } == true)
+                )
+            }
+        }
+
+        return JSONObject()
+            .put("key", sbn.key)
+            .put("packageName", sbn.packageName)
+            .put("appName", appName(sbn.packageName))
+            .put("title", title ?: "")
+            .put("text", text ?: "")
+            .put("postedAt", sbn.postTime)
+            .put("clearable", sbn.isClearable)
+            .put("icon", appIcon(sbn) ?: JSONObject.NULL)
+            .put("actions", actions)
+    }
+
+    /** For chat notifications: the last few messages, with senders in group chats. */
+    private fun messagingText(n: Notification): String? {
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n) ?: return null
+        val messages = style.messages.takeLast(5)
+        if (messages.isEmpty()) return null
+        return messages.joinToString("\n") { m ->
+            val sender = m.person?.name
+            if (style.isGroupConversation && sender != null) "$sender: ${m.text}" else m.text.toString()
+        }
+    }
+
+    private fun appName(pkg: String): String = appNames.getOrPut(pkg) {
+        try {
+            packageManager.getApplicationLabel(packageManager.getApplicationInfo(pkg, 0)).toString()
+        } catch (e: Exception) {
+            pkg
+        }
+    }
+
+    /** The app's launcher icon as a 96 px PNG, base64. Cached per app. */
+    private fun appIcon(sbn: StatusBarNotification): String? {
+        appIcons[sbn.packageName]?.let { return it }
+        val drawable = try {
+            packageManager.getApplicationIcon(sbn.packageName)
+        } catch (e: Exception) {
+            try { sbn.notification.smallIcon?.loadDrawable(this) } catch (e2: Exception) { null }
+        } ?: return null
+        val encoded = encodePng(drawable)
+        appIcons[sbn.packageName] = encoded
+        return encoded
+    }
+
+    private fun encodePng(drawable: Drawable): String {
+        val bitmap = Bitmap.createBitmap(ICON_SIZE, ICON_SIZE, Bitmap.Config.ARGB_8888)
+        val canvas = Canvas(bitmap)
+        drawable.setBounds(0, 0, ICON_SIZE, ICON_SIZE)
+        drawable.draw(canvas)
+        val out = ByteArrayOutputStream()
+        bitmap.compress(Bitmap.CompressFormat.PNG, 100, out)
+        bitmap.recycle()
+        return Base64.encodeToString(out.toByteArray(), Base64.NO_WRAP)
+    }
+}

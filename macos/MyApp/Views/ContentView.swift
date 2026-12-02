@@ -25,6 +25,7 @@ enum DashboardSection: String, CaseIterable, Identifiable {
 }
 
 struct ContentView: View {
+    @Environment(ConnectionManager.self) private var connection
     @State private var selection: DashboardSection? = .overview
 
     var body: some View {
@@ -33,6 +34,7 @@ struct ContentView: View {
                 Section("Workspace") {
                     ForEach(DashboardSection.allCases.filter { $0 != .settings }) { section in
                         Label(section.rawValue, systemImage: section.icon)
+                            .badge(section == .notifications ? connection.notifications.items.count : 0)
                             .tag(section)
                     }
                 }
@@ -52,9 +54,7 @@ struct ContentView: View {
             case .overview:
                 OverviewView()
             case .notifications:
-                PlaceholderView(title: "Notifications",
-                                subtitle: "Your phone's notifications will appear here.",
-                                icon: "bell")
+                NotificationsView()
             case .calls:
                 PlaceholderView(title: "CallBridge",
                                 subtitle: "Incoming cellular calls from your phone will appear here.",

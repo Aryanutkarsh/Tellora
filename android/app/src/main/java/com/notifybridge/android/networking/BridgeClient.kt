@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.notifybridge.android.notifications.NotifyListener
 import com.notifybridge.android.pairing.PairingOffer
 import com.notifybridge.android.pairing.PairingStore
 import io.ktor.client.HttpClient
@@ -24,6 +25,7 @@ import io.ktor.websocket.send
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -31,6 +33,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
@@ -68,6 +72,12 @@ object BridgeClient {
     private var scope: CoroutineScope? = null
     /** Wakes the loop early (a QR code was scanned, permission granted). */
     private val wake = Channel<Unit>(Channel.CONFLATED)
+
+    /** Messages from features (notifications, …) waiting to go to the Mac. */
+    private val outbox = Channel<Pair<String, JSONObject>>(512, BufferOverflow.DROP_OLDEST)
+
+    /** Sealed messages carry sequence numbers, so sends must not interleave. */
+    private val sendLock = Mutex()
 
     /** The server said the pairing is gone or the code is unusable. */
     private class PairingRejected(val code: String, message: String) : Exception(message)
@@ -112,6 +122,14 @@ object BridgeClient {
         job?.cancel()
         job = null
         _state.value = State.Stopped
+    }
+
+    /**
+     * Queues a message for the Mac if connected; otherwise drops it (the
+     * Mac gets a full snapshot when the phone reconnects).
+     */
+    fun sendIfConnected(type: String, payload: JSONObject) {
+        if (_state.value is State.Connected) outbox.trySend(type to payload)
     }
 
     /** Try again now instead of waiting out the backoff. */
@@ -289,6 +307,17 @@ object BridgeClient {
                             Log.i(TAG, "Paired with $macName")
                         }
                         PairingStore.updateMac(macName, host)
+
+                        // Start in sync: drop anything queued for an earlier
+                        // connection, send the current notifications, then
+                        // forward live updates.
+                        while (outbox.tryReceive().isSuccess) { /* drain */ }
+                        val authed = channel!!
+                        sendSealed(authed, Protocol.Type.NOTIFICATION_LIST, NotifyListener.snapshot(context))
+                        launch {
+                            for ((type, payload) in outbox) sendSealed(authed, type, payload)
+                        }
+
                         _state.value = State.Connected(host, macName, macModel)
                         Log.i(TAG, "Connected to $macName ($macModel) at $host, encrypted")
                     }
@@ -318,6 +347,27 @@ object BridgeClient {
             Protocol.Type.PING -> sendSealed(channel, Protocol.Type.PONG, re = message.id)
             Protocol.Type.PONG -> Unit
             Protocol.Type.ERROR -> Log.w(TAG, "Mac reported error: ${message.payload}")
+
+            Protocol.Type.NOTIFICATION_DISMISS -> {
+                val key = message.payload.optString("key")
+                NotifyListener.dismiss(key)?.let { error ->
+                    sendSealed(channel, Protocol.Type.NOTIFICATION_ACTION_RESULT, JSONObject()
+                        .put("key", key).put("actionIndex", -1).put("ok", false).put("message", error), re = message.id)
+                }
+            }
+
+            Protocol.Type.NOTIFICATION_ACTION -> {
+                val key = message.payload.optString("key")
+                val index = message.payload.optInt("actionIndex", -1)
+                val text = if (message.payload.has("text") && !message.payload.isNull("text"))
+                    message.payload.getString("text") else null
+                val error = NotifyListener.perform(key, index, text)
+                Log.i(TAG, "Action $index on $key: ${error ?: "ok"}")
+                sendSealed(channel, Protocol.Type.NOTIFICATION_ACTION_RESULT, JSONObject()
+                    .put("key", key).put("actionIndex", index).put("ok", error == null)
+                    .put("message", error ?: JSONObject.NULL), re = message.id)
+            }
+
             else -> Log.i(TAG, "Unhandled message type '${message.type}'")
         }
     }
@@ -328,8 +378,10 @@ object BridgeClient {
         payload: JSONObject = JSONObject(),
         re: String? = null,
     ) {
-        val sealed = channel.seal(Protocol.encode(type, payload, re))
-        send(Protocol.encode(Protocol.Type.SEALED, Protocol.sealedPayload(sealed.seq, sealed.box)))
+        sendLock.withLock {
+            val sealed = channel.seal(Protocol.encode(type, payload, re))
+            send(Protocol.encode(Protocol.Type.SEALED, Protocol.sealedPayload(sealed.seq, sealed.box)))
+        }
     }
 
     /** The name set in Settings → About phone, e.g. "Galaxy S24". */

@@ -29,6 +29,8 @@ import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.notifybridge.android.networking.BridgeClient
+import com.notifybridge.android.notifications.NotifyListener
+import kotlinx.coroutines.delay
 import com.notifybridge.android.pairing.PairingOffer
 import com.notifybridge.android.pairing.PairingStore
 
@@ -262,10 +264,45 @@ fun HomeScreen() {
             fontWeight = FontWeight.Bold
         )
 
-        FeatureCard("Notifications", "Sync Android notifications")
+        NotificationAccessCard()
         FeatureCard("CallBridge", "Control supported cellular calls")
         FeatureCard("Clipboard", "Share copied content")
         FeatureCard("File Transfer", "Send files between devices")
+    }
+}
+
+/** Shows whether notification access is on, with a shortcut to turn it on. */
+@Composable
+fun NotificationAccessCard() {
+    val context = LocalContext.current
+    var enabled by remember { mutableStateOf(NotifyListener.isEnabled(context)) }
+    // Re-check while visible: the user grants access in system Settings.
+    LaunchedEffect(Unit) {
+        while (true) {
+            enabled = NotifyListener.isEnabled(context)
+            delay(2_000)
+        }
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CardColor, RoundedCornerShape(14.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Notifications", color = Color.White, fontWeight = FontWeight.SemiBold)
+        if (enabled) {
+            Text("Sending your notifications to the Mac", color = Muted, fontSize = 12.sp)
+        } else {
+            Text(
+                "Turn on Notification access so NotifyBridge can show your notifications on the Mac.",
+                color = Muted,
+                fontSize = 12.sp
+            )
+            Button(onClick = { context.startActivity(NotifyListener.accessSettingsIntent(context)) }) {
+                Text("Allow notification access")
+            }
+        }
     }
 }
 

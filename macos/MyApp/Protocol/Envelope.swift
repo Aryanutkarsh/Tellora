@@ -36,9 +36,14 @@ nonisolated struct Envelope<Payload: Codable & Sendable>: Codable, Sendable {
     var payload: Payload
 
     init(type: MessageType, payload: Payload, re: String? = nil) {
+        self.init(typeName: type.rawValue, payload: payload, re: re)
+    }
+
+    /// For feature messages, whose types are strings defined by each feature.
+    init(typeName: String, payload: Payload, re: String? = nil) {
         self.v = ProtocolInfo.version
         self.id = UUID().uuidString
-        self.type = type.rawValue
+        self.type = typeName
         self.ts = Int64(Date().timeIntervalSince1970 * 1000)
         self.re = re
         self.payload = payload
@@ -106,7 +111,9 @@ nonisolated enum IncomingMessage: Sendable {
     case ping(EnvelopeHeader)
     case pong(EnvelopeHeader)
     case error(ErrorPayload, EnvelopeHeader)
-    case unknown(EnvelopeHeader)
+    /// A feature message (or a type this Mac doesn't know), with its raw
+    /// JSON so the feature can decode its own payload.
+    case other(EnvelopeHeader, String)
 }
 
 nonisolated enum ProtocolError: LocalizedError {
@@ -123,6 +130,11 @@ nonisolated enum ProtocolError: LocalizedError {
 
 nonisolated enum MessageCodec {
     private struct PayloadOnly<P: Decodable>: Decodable { let payload: P }
+
+    /// Decodes just the payload of a raw envelope.
+    static func payload<P: Decodable>(_ type: P.Type, from text: String) throws -> P {
+        try JSONDecoder().decode(PayloadOnly<P>.self, from: Data(text.utf8)).payload
+    }
 
     static func encode<P>(_ envelope: Envelope<P>) throws -> String {
         let data = try JSONEncoder().encode(envelope)
@@ -153,7 +165,7 @@ nonisolated enum MessageCodec {
             case .ping: return .ping(header)
             case .pong: return .pong(header)
             case .error: return .error(try payload(ErrorPayload.self), header)
-            case nil: return .unknown(header)
+            case nil: return .other(header, text)
             }
         } catch {
             throw ProtocolError.malformed("bad \(header.type) payload")

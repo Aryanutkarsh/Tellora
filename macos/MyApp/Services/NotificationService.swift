@@ -1,0 +1,148 @@
+import AppKit
+import Observation
+import os
+
+/// The phone's notifications on the Mac: keeps the list in sync, shows
+/// macOS banners for new ones, and sends dismiss / action / reply requests.
+@Observable
+final class NotificationService {
+
+    /// Newest first.
+    private(set) var items: [PhoneNotification] = []
+    /// Whether Notification access is on, on the phone. Nil until the phone says.
+    private(set) var accessGranted: Bool?
+    /// True while the list is from an earlier connection.
+    private(set) var isStale = false
+    /// The last failure from the phone, for a short-lived message in the UI.
+    private(set) var lastError: String?
+
+    /// Show macOS banners for new phone notifications.
+    var bannersEnabled: Bool {
+        get { access(keyPath: \.bannersEnabled); return UserDefaults.standard.object(forKey: "notificationBanners") as? Bool ?? true }
+        set { withMutation(keyPath: \.bannersEnabled) { UserDefaults.standard.set(newValue, forKey: "notificationBanners") } }
+    }
+
+    @ObservationIgnored weak var connection: ConnectionManager?
+    @ObservationIgnored private var icons: [String: NSImage] = [:]
+    @ObservationIgnored private let banners = MacNotifier()
+    @ObservationIgnored private let log = Logger(subsystem: "com.notifybridge.mac", category: "notifications")
+
+    init() {
+        banners.onResponse = { [weak self] response in
+            self?.handleBannerResponse(response)
+        }
+        banners.requestAuthorization()
+    }
+
+    // MARK: - From the phone
+
+    /// Handles a notification message. Returns false if `type` isn't one.
+    func handle(type: String, raw: String) -> Bool {
+        do {
+            switch type {
+            case NotificationMessage.list:
+                let list = try MessageCodec.payload(NotificationListPayload.self, from: raw)
+                accessGranted = list.access
+                items = list.notifications.sorted { $0.postedAt > $1.postedAt }
+                isStale = false
+                // Banners belong to the current list only.
+                banners.removeAll(except: Set(items.map(\.key)))
+                log.info("Received \(list.notifications.count) notifications")
+
+            case NotificationMessage.posted:
+                let n = try MessageCodec.payload(NotificationPostedPayload.self, from: raw).notification
+                let isNew = !items.contains { $0.key == n.key }
+                items.removeAll { $0.key == n.key }
+                items.insert(n, at: 0)
+                accessGranted = true
+                if isNew, bannersEnabled { banners.show(n, icon: icon(for: n)) }
+                log.info("Posted \(n.appName, privacy: .public): \(isNew ? "new" : "updated")")
+
+            case NotificationMessage.removed:
+                let key = try MessageCodec.payload(NotificationKeyPayload.self, from: raw).key
+                items.removeAll { $0.key == key }
+                banners.remove(key: key)
+                log.info("Removed a notification; \(self.items.count) left")
+
+            case NotificationMessage.actionResult:
+                let result = try MessageCodec.payload(NotificationActionResultPayload.self, from: raw)
+                if !result.ok {
+                    lastError = result.message ?? "The phone couldn't do that."
+                    log.notice("Action failed on phone: \(self.lastError ?? "", privacy: .public)")
+                }
+
+            default:
+                return false
+            }
+        } catch {
+            log.error("Bad \(type, privacy: .public) message: \(error.localizedDescription, privacy: .public)")
+        }
+        return true
+    }
+
+    func phoneDisconnected() {
+        isStale = !items.isEmpty
+    }
+
+    // MARK: - To the phone
+
+    func dismiss(_ notification: PhoneNotification) {
+        items.removeAll { $0.key == notification.key }
+        banners.remove(key: notification.key)
+        send(NotificationMessage.dismiss, NotificationKeyPayload(key: notification.key))
+    }
+
+    func dismissAll() {
+        for n in items where n.clearable { dismiss(n) }
+    }
+
+    func perform(_ action: PhoneNotification.Action, on notification: PhoneNotification) {
+        send(NotificationMessage.action,
+             NotificationActionPayload(key: notification.key, actionIndex: action.index, text: nil))
+    }
+
+    func reply(_ text: String, to notification: PhoneNotification) {
+        guard let action = notification.replyAction else { return }
+        let trimmed = text.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !trimmed.isEmpty else { return }
+        send(NotificationMessage.action,
+             NotificationActionPayload(key: notification.key, actionIndex: action.index, text: trimmed))
+    }
+
+    func clearError() {
+        lastError = nil
+    }
+
+    private func send<P: Codable & Sendable>(_ type: String, _ payload: P) {
+        guard let connection else { return }
+        Task {
+            do {
+                try await connection.sendToPhone(type, payload)
+            } catch {
+                lastError = error.localizedDescription
+            }
+        }
+    }
+
+    // MARK: - Icons and banners
+
+    func icon(for notification: PhoneNotification) -> NSImage? {
+        if let cached = icons[notification.packageName] { return cached }
+        guard let base64 = notification.icon, let data = Data(base64Encoded: base64),
+              let image = NSImage(data: data) else { return nil }
+        icons[notification.packageName] = image
+        return image
+    }
+
+    private func handleBannerResponse(_ response: MacNotifier.Response) {
+        guard let notification = items.first(where: { $0.key == response.key }) else {
+            lastError = "That notification is no longer on the phone."
+            return
+        }
+        switch response.kind {
+        case .reply(let text): reply(text, to: notification)
+        case .dismiss: dismiss(notification)
+        case .open: NSApp.activate()
+        }
+    }
+}
