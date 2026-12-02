@@ -89,6 +89,8 @@ object MacLocator {
         return hosts.distinct()
     }
 
+    suspend fun isReachable(host: String): Boolean = withContext(Dispatchers.IO) { isPortOpen(host, 1500) }
+
     fun isPortOpen(host: String, timeoutMs: Int): Boolean =
         try {
             Socket().use { it.connect(InetSocketAddress(host, NetworkConfig.PORT), timeoutMs) }

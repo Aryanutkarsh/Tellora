@@ -30,9 +30,8 @@ interface, e.g. `swlan0`; mobile-data interfaces are skipped).
 `android.permission.ACCESS_LOCAL_NETWORK` ("Nearby devices") to connect to
 anything on the local network.
 
-> **Security:** v1 is plain, unauthenticated `ws://`, for development only.
-> Pairing (QR code, device keys) and `wss://` with certificate pinning are
-> planned. Until then, anyone on the hotspot can connect.
+Security (pairing, authentication, encryption) is described in
+[Security](#security) below.
 
 ## Envelope
 
@@ -74,20 +73,79 @@ Every message has this shape:
 - Unknown fields in a payload are ignored, so fields can be added without a
   version change. Removing or changing a field's meaning needs a new `v`.
 
+## Security
+
+### Pairing
+
+1. On the Mac: **Devices → Pair Phone** shows a QR code:
+   `notifybridge://pair?v=1&host=<mac-ip>&port=8765&id=<mac-id>&name=<mac-name>&secret=<base64url>`
+   `secret` is 32 random bytes. The code is single use and expires after
+   5 minutes or when the sheet closes.
+2. The phone scans it (Google code scanner, no camera permission), connects
+   to `host`, and authenticates with `mode: "pair"` using `secret` as the key.
+3. On success the secret becomes the **pairing key** shared by that phone
+   and Mac. The Mac stores it in the Keychain; the phone stores it encrypted
+   with a non-exportable Android Keystore AES key.
+
+### Authentication (every connection)
+
+```
+Phone                                   Mac
+ |-- hello {deviceId, nonce_p} -------->|   both nonces: 32 random bytes, base64
+ |<------- hello {deviceId, nonce_m} ---|
+ |-- auth {deviceId, mode, proof_p} --->|   mode: "pair" | "reconnect"
+ |<-------------- auth_ok {proof_m} ----|
+ |<========= sealed messages ==========>|
+```
+
+- `proof_p = HMAC-SHA256(K, "nb-auth-phone" ‖ nonce_m ‖ nonce_p ‖ phoneId)`
+- `proof_m = HMAC-SHA256(K, "nb-auth-mac" ‖ nonce_p ‖ nonce_m ‖ macId)`
+- `‖` is byte concatenation; labels and ids are UTF-8; nonces are raw bytes.
+- The phone checks the Mac's `deviceId` against the paired (or QR) Mac id
+  before sending `auth`, and verifies `proof_m` before trusting the Mac.
+- The Mac picks `K` by mode: the active QR secret for `pair`, the stored key
+  for `reconnect`. Errors: `not_pairing` (no valid QR code), `not_paired`
+  (unknown phone; the phone then forgets its pairing), `auth_failed`
+  (wrong proof). Each closes the connection.
+- Authentication must finish within 8 s of connecting.
+
+### Encryption
+
+After `auth_ok`, every message in both directions is an envelope of type
+`sealed`; any other type closes the connection.
+
+```json
+{"v":1,"id":"…","type":"sealed","ts":…,"payload":{"seq":0,"box":"<base64>"}}
+```
+
+- Keys: `HKDF-SHA256(ikm = K, salt = nonce_m ‖ nonce_p, info, 32 bytes)`
+  with `info = "nb-phone-to-mac"` or `"nb-mac-to-phone"`, one per direction.
+- `box = AES-256-GCM(key, nonce = 0x00000000 ‖ seq as 8-byte big-endian,
+  plaintext = the inner envelope's JSON)`, as ciphertext ‖ 16-byte tag, no AAD.
+- `seq` starts at 0 for each direction of each connection and must arrive
+  exactly in order. Gaps, repeats or failed tags close the connection.
+- The inner envelope is an ordinary v1 envelope (`ping`, `pong`, `error`,
+  and later the feature messages).
+- Fresh nonces mean fresh keys per connection. There is no forward secrecy:
+  someone who later steals `K` and recorded traffic could decrypt it.
+  Adding an ephemeral X25519 exchange would fix that.
+
+Cross-implementation test vectors: `android/app/src/androidTest/…/SecureChannelInteropTest.kt`.
+
 ## Connection lifecycle
 
 ```
 Phone (client)                         Mac (server)
  |------ WebSocket upgrade ------------>|
- |------ hello ------------------------>|   both sides send hello at once
- |<----------------- hello -------------|
+ |------ hello / auth (see Security) -->|
+ |<----------------- hello / auth_ok ---|
  |                                      |
- |<----------------- ping (every 15 s) -|
- |------ pong (re=ping.id) ------------>|
+ |<----------------- ping (every 15 s) -|   sealed
+ |------ pong (re=ping.id) ------------>|   sealed
 ```
 
-- Each side counts as **connected** once it receives the other's `hello`.
-  Without one within **8 s**, it closes the connection.
+- Each side counts as **connected** once authentication succeeds.
+  Without that within **8 s**, it closes the connection.
 - The Mac sends `ping` every **15 s**. If a ping still has no `pong` after
   **10 s**, the Mac treats the connection as dead.
 - The phone also sends WebSocket-level pings every 15 s (Ktor), which the
@@ -97,10 +155,12 @@ Phone (client)                         Mac (server)
 
 ## Message types (implemented)
 
-### `hello` — both directions
+### `hello` — both directions, unencrypted
 
 ```json
 "payload": {
+  "deviceId": "3F2504E0-4F89-11D3-9A0C-0305E82C3301",
+  "nonce": "<32 random bytes, base64>",
   "deviceName": "Galaxy S24",
   "model": "samsung SM-S921B",
   "platform": "android",
@@ -111,13 +171,27 @@ Phone (client)                         Mac (server)
 
 | Field | Type | Meaning |
 |---|---|---|
+| `deviceId` | string | Stable id of the device (UUID). |
+| `nonce` | string | 32 random bytes, base64, new for every connection. |
 | `deviceName` | string | Name the user gave the device. |
 | `model` | string | Hardware model. |
 | `platform` | string | `"android"` or `"macos"`. |
 | `appVersion` | string | NotifyBridge app version. |
 | `capabilities` | string[] | Features this side supports. Empty in v1; later e.g. `"notifications"`, `"clipboard"`. |
 
-### `ping` — either direction
+### `auth` — phone → Mac, unencrypted
+
+`{"deviceId": "…", "mode": "pair" | "reconnect", "proof": "<base64>"}`
+
+### `auth_ok` — Mac → phone, unencrypted
+
+`{"proof": "<base64>"}`
+
+### `sealed` — both directions, after `auth_ok`
+
+`{"seq": 0, "box": "<base64>"}`. See [Encryption](#encryption).
+
+### `ping` — either direction (sealed)
 
 Empty payload. The receiver must answer with `pong`.
 
@@ -136,6 +210,9 @@ Empty payload. `re` must be the `ping`'s `id`.
 | `bad_message` | The frame wasn't a valid envelope. |
 | `unsupported_version` | `v` isn't supported; the connection will close. |
 | `unknown_type` | `type` isn't known to the receiver. |
+| `not_pairing` | `auth` with `mode: "pair"` but no valid QR code is showing. |
+| `not_paired` | `auth` from a phone the Mac doesn't know. |
+| `auth_failed` | The proof didn't match. |
 | `not_a_phone` | Sent by the Mac when a non-Android client says `hello`; the connection closes. |
 
 ## Planned message types (not implemented)
@@ -145,7 +222,6 @@ is built.
 
 | Phase | Types |
 |---|---|
-| Pairing | `pair_request`, `pair_response` |
 | Status | `device_status` |
 | Notifications | `notification_received`, `notification_removed`, `notification_dismiss`, `notification_reply`, `notification_action` |
 | CallBridge | `incoming_call`, `call_state`, `answer_call`, `reject_call`, `end_call` |

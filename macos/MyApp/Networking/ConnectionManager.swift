@@ -4,8 +4,8 @@ import Observation
 import os
 
 /// Runs the Mac's WebSocket server and manages the phone's connection:
-/// the `hello` handshake, heartbeats, and replacing a stale connection when
-/// the phone reconnects. Views observe `state`.
+/// `hello`, authentication (or first-time pairing), encryption, heartbeats,
+/// and replacing a stale connection when the phone reconnects.
 ///
 /// The Mac is the server because the phone's hotspot firewall blocks
 /// connections from hotspot clients to the phone, but allows the phone to
@@ -24,29 +24,50 @@ final class ConnectionManager {
     private(set) var state: ConnectionState = .idle
     /// True between start() and stop().
     private(set) var isRunning = false
-    /// The phone's `hello`, present while connected.
+    /// The authenticated phone's `hello`, present while connected.
     private(set) var phone: HelloPayload?
     private(set) var connectedSince: Date?
     private(set) var lastMessageAt: Date?
     private(set) var activity: [ActivityEntry] = []
 
+    let pairing: PairingStore
+
     // MARK: Timing
 
-    private let handshakeTimeout: Duration = .seconds(8)
+    private let authTimeout: Duration = .seconds(8)
     private let pingInterval: Duration = .seconds(15)
     private let pongTimeout: TimeInterval = 10
     private let listenerRetryDelay: TimeInterval = 5
 
     // MARK: Private
 
+    /// One accepted connection and what it has proven so far.
+    private final class Session {
+        let connection: PhoneConnection
+        let host: String
+        let macNonce = SecureChannel.randomBytes(32)
+        var task: Task<Void, Never>?
+        var hello: HelloPayload?
+        var channel: SecureChannel?
+        var awaitingPongSince: Date?
+
+        init(_ connection: PhoneConnection) {
+            self.connection = connection
+            self.host = connection.remoteHost
+        }
+    }
+
     @ObservationIgnored private var listener: NWListener?
     @ObservationIgnored private var listenerRetryTask: Task<Void, Never>?
-    /// The connection whose phone completed the handshake.
-    @ObservationIgnored private var current: PhoneConnection?
-    /// Every open connection, including ones still handshaking.
-    @ObservationIgnored private var sessions: [ObjectIdentifier: (connection: PhoneConnection, task: Task<Void, Never>)] = [:]
-    @ObservationIgnored private var awaitingPongSince: Date?
+    /// The authenticated session.
+    @ObservationIgnored private var current: Session?
+    /// Every open session, including ones not yet authenticated.
+    @ObservationIgnored private var sessions: [ObjectIdentifier: Session] = [:]
     @ObservationIgnored private let log = Logger(subsystem: "com.notifybridge.mac", category: "connection")
+
+    init(pairing: PairingStore) {
+        self.pairing = pairing
+    }
 
     // MARK: - Control
 
@@ -69,6 +90,15 @@ final class ConnectionManager {
     func restart() {
         stop()
         start()
+    }
+
+    /// Unpairs a phone and drops its connection if it's connected.
+    func forget(deviceId: String) {
+        pairing.remove(deviceId)
+        if let session = current, session.hello?.deviceId == deviceId {
+            record("Removed \(session.hello?.deviceName ?? "the phone"); disconnected it.")
+            session.connection.close()
+        }
     }
 
     // MARK: - Listener
@@ -137,45 +167,47 @@ final class ConnectionManager {
     // MARK: - Sessions
 
     /// A connection arrived. It doesn't replace the current phone until it
-    /// completes the handshake, so port probes and stray clients can't knock
-    /// out a working session; they time out instead.
+    /// authenticates, so port probes and stray clients can't knock out a
+    /// working session; they time out instead.
     private func accept(_ nwConnection: NWConnection) {
-        let connection = PhoneConnection(nwConnection)
-        let key = ObjectIdentifier(connection)
-        let task = Task {
-            await runSession(connection)
+        let session = Session(PhoneConnection(nwConnection))
+        let key = ObjectIdentifier(session)
+        sessions[key] = session
+        session.task = Task {
+            await runSession(session)
             sessions[key] = nil
         }
-        sessions[key] = (connection, task)
     }
 
     private func endAllSessions() {
         for session in sessions.values {
-            session.task.cancel()
+            session.task?.cancel()
             session.connection.close()
         }
         sessions.removeAll()
         current = nil
         phone = nil
         connectedSince = nil
-        awaitingPongSince = nil
     }
 
-    private func runSession(_ connection: PhoneConnection) async {
-        let host = connection.remoteHost
+    private func runSession(_ session: Session) async {
+        let host = session.host
         if current == nil { state = .handshaking(host: host) }
         log.info("Connection from \(host, privacy: .public)")
 
         let reason: String
         do {
-            try await connection.start()
-            try await send(.hello, HelloPayload.thisMac, via: connection)
+            try await session.connection.start()
+            var hello = HelloPayload.thisMac
+            hello.nonce = session.macNonce.base64EncodedString()
+            try await sendPlain(.hello, hello, to: session)
+
             try await withThrowingTaskGroup(of: Void.self) { group in
-                group.addTask { try await self.receiveLoop(connection, host: host) }
-                group.addTask { try await self.heartbeatLoop(connection) }
+                group.addTask { try await self.receiveLoop(session) }
+                group.addTask { try await self.heartbeatLoop(session) }
                 // Closing the connection unblocks the receive loop so the group can finish.
                 defer {
-                    connection.close()
+                    session.connection.close()
                     group.cancelAll()
                 }
                 try await group.next()
@@ -186,92 +218,182 @@ final class ConnectionManager {
         }
 
         guard !Task.isCancelled, isRunning else { return }
-        guard current === connection else {
-            // Never became the phone (a probe, a stray client, or replaced by
-            // a newer connection).
-            log.info("Connection from \(host, privacy: .public) closed before the handshake: \(reason, privacy: .public)")
+        guard current === session else {
+            // Never authenticated (a probe, a stray or unpaired client), or
+            // replaced by a newer connection.
+            log.info("Connection from \(host, privacy: .public) closed before authenticating: \(reason, privacy: .public)")
+            // Port probes never say hello; only report real phones that failed.
+            if let hello = session.hello, session.channel == nil { record("\(hello.deviceName) couldn't connect: \(reason)") }
             if current == nil, listener != nil { state = .waitingForPhone }
             return
         }
         current = nil
         phone = nil
         connectedSince = nil
-        awaitingPongSince = nil
         record(reason)
         log.notice("Session with \(host, privacy: .public) ended: \(reason, privacy: .public)")
         if listener != nil { state = .waitingForPhone }
     }
 
-    private func receiveLoop(_ connection: PhoneConnection, host: String) async throws {
+    private func receiveLoop(_ session: Session) async throws {
         while true {
-            let text = try await connection.receive()
+            let text = try await session.connection.receive()
             lastMessageAt = .now
 
             let message: IncomingMessage
             do {
                 message = try MessageCodec.decode(text)
             } catch ProtocolError.unsupportedVersion(let v) {
-                try? await send(.error, ErrorPayload(code: "unsupported_version",
-                                                     message: "Mac supports protocol v\(ProtocolInfo.version)"),
-                                via: connection)
+                try? await sendPlain(.error, ErrorPayload(code: "unsupported_version",
+                                                          message: "Mac supports protocol v\(ProtocolInfo.version)"),
+                                     to: session)
                 throw ProtocolError.unsupportedVersion(v)
             } catch {
                 log.error("Ignoring message: \(error.localizedDescription, privacy: .public)")
-                try? await send(.error, ErrorPayload(code: "bad_message", message: "Not a valid envelope"),
-                                via: connection)
                 continue
             }
 
-            switch message {
-            case .hello(let hello, _):
-                guard hello.platform == "android" else {
-                    try? await send(.error, ErrorPayload(code: "not_a_phone",
-                                                         message: "Only the Android app can connect to the Mac"),
-                                    via: connection)
-                    throw ConnectionError.notAPhone(hello.platform)
+            if let channel = session.channel {
+                // After authentication only sealed messages are accepted.
+                guard case .sealed(let sealed, _) = message else {
+                    throw ConnectionError.unsealedAfterAuth
                 }
-                // The newest phone connection wins; close the one it replaces.
-                if let old = current, old !== connection {
-                    current = nil
-                    old.close()
-                }
-                current = connection
-                awaitingPongSince = nil
-                phone = hello
-                connectedSince = .now
-                state = .connected(host: host)
-                record("Connected to \(hello.deviceName) at \(host).")
-                log.notice("Connected to \(hello.deviceName, privacy: .public) (\(hello.model, privacy: .public))")
-            case .ping(let header):
-                try await send(.pong, EmptyPayload(), re: header.id, via: connection)
-            case .pong:
-                if current === connection { awaitingPongSince = nil }
-            case .error(let error, _):
-                record("Phone reported an error: \(error.message) (\(error.code)).")
-            case .unknown(let header):
-                log.info("Unhandled message type \(header.type, privacy: .public)")
+                let inner = try MessageCodec.decode(try channel.open(sealed))
+                try await handleAuthenticated(inner, from: session)
+            } else {
+                try await handleBeforeAuth(message, from: session)
             }
         }
     }
 
-    private func heartbeatLoop(_ connection: PhoneConnection) async throws {
-        try await Task.sleep(for: handshakeTimeout)
-        guard current === connection else { throw ConnectionError.handshakeTimedOut }
+    /// `hello` then `auth`. Anything else before authentication closes the connection.
+    private func handleBeforeAuth(_ message: IncomingMessage, from session: Session) async throws {
+        switch message {
+        case .hello(let hello, _):
+            guard hello.platform == "android" else {
+                try? await sendPlain(.error, ErrorPayload(code: "not_a_phone",
+                                                          message: "Only the Android app can connect to the Mac"),
+                                     to: session)
+                throw ConnectionError.notAPhone(hello.platform)
+            }
+            guard let nonce = Data(base64Encoded: hello.nonce), nonce.count == 32 else {
+                throw ProtocolError.malformed("hello without a valid nonce")
+            }
+            session.hello = hello
+
+        case .auth(let auth, _):
+            guard let hello = session.hello, hello.deviceId == auth.deviceId,
+                  let phoneNonce = Data(base64Encoded: hello.nonce),
+                  let proof = Data(base64Encoded: auth.proof) else {
+                throw ProtocolError.malformed("auth before hello")
+            }
+
+            let key: Data
+            switch auth.mode {
+            case "pair":
+                guard let secret = pairing.activePairingSecret else {
+                    try? await sendPlain(.error, ErrorPayload(code: "not_pairing",
+                                                              message: "The QR code expired or was already used. Show a new one on the Mac."),
+                                         to: session)
+                    throw ConnectionError.authFailed("pairing attempt without an active QR code")
+                }
+                key = secret
+            default:
+                guard let stored = pairing.key(for: auth.deviceId) else {
+                    try? await sendPlain(.error, ErrorPayload(code: "not_paired",
+                                                              message: "This phone isn't paired with this Mac."),
+                                         to: session)
+                    throw ConnectionError.authFailed("\(hello.deviceName) isn't paired")
+                }
+                key = stored
+            }
+
+            guard SecureChannel.verify(proof: proof, key: key, label: "nb-auth-phone",
+                                       nonceA: session.macNonce, nonceB: phoneNonce,
+                                       deviceId: auth.deviceId) else {
+                try? await sendPlain(.error, ErrorPayload(code: "auth_failed", message: "Authentication failed."),
+                                     to: session)
+                throw ConnectionError.authFailed("wrong key from \(hello.deviceName)")
+            }
+
+            if auth.mode == "pair" {
+                try pairing.completePairing(hello: hello, key: key)
+                record("Paired with \(hello.deviceName).")
+            } else {
+                pairing.touch(hello)
+            }
+
+            let macProof = SecureChannel.proof(key: key, label: "nb-auth-mac",
+                                               nonceA: phoneNonce, nonceB: session.macNonce,
+                                               deviceId: MacIdentity.deviceId)
+            try await sendPlain(.authOk, AuthOkPayload(proof: macProof.base64EncodedString()), to: session)
+            session.channel = SecureChannel(key: key, macNonce: session.macNonce, phoneNonce: phoneNonce, role: .mac)
+            becomeCurrent(session, hello: hello)
+
+        case .error(let error, _):
+            record("Phone reported an error: \(error.message) (\(error.code)).")
+
+        default:
+            throw ConnectionError.notAuthenticated
+        }
+    }
+
+    private func becomeCurrent(_ session: Session, hello: HelloPayload) {
+        // The newest authenticated connection wins; close the one it replaces.
+        if let old = current, old !== session {
+            current = nil
+            old.connection.close()
+        }
+        current = session
+        phone = hello
+        connectedSince = .now
+        state = .connected(host: session.host)
+        record("Connected to \(hello.deviceName) at \(session.host) (encrypted).")
+        log.notice("Authenticated \(hello.deviceName, privacy: .public) (\(hello.model, privacy: .public))")
+    }
+
+    private func handleAuthenticated(_ message: IncomingMessage, from session: Session) async throws {
+        switch message {
+        case .ping(let header):
+            try await sendSealed(.pong, EmptyPayload(), re: header.id, to: session)
+        case .pong:
+            session.awaitingPongSince = nil
+        case .error(let error, _):
+            record("Phone reported an error: \(error.message) (\(error.code)).")
+        case .unknown(let header):
+            log.info("Unhandled message type \(header.type, privacy: .public)")
+        default:
+            log.info("Ignoring unexpected message after authentication")
+        }
+    }
+
+    private func heartbeatLoop(_ session: Session) async throws {
+        try await Task.sleep(for: authTimeout)
+        guard session.channel != nil else { throw ConnectionError.authTimedOut }
 
         while true {
             try await Task.sleep(for: pingInterval)
-            guard current === connection else { throw ConnectionError.replaced }
-            if let since = awaitingPongSince, Date.now.timeIntervalSince(since) > pongTimeout {
+            guard current === session else { throw ConnectionError.replaced }
+            if let since = session.awaitingPongSince, Date.now.timeIntervalSince(since) > pongTimeout {
                 throw ConnectionError.heartbeatTimedOut
             }
-            awaitingPongSince = awaitingPongSince ?? .now
-            try await send(.ping, EmptyPayload(), via: connection)
+            session.awaitingPongSince = session.awaitingPongSince ?? .now
+            try await sendSealed(.ping, EmptyPayload(), to: session)
         }
     }
 
-    private func send<P: Codable & Sendable>(_ type: MessageType, _ payload: P, re: String? = nil,
-                                              via connection: PhoneConnection) async throws {
-        try await connection.send(MessageCodec.encode(Envelope(type: type, payload: payload, re: re)))
+    // MARK: - Sending
+
+    private func sendPlain<P: Codable & Sendable>(_ type: MessageType, _ payload: P, re: String? = nil,
+                                                   to session: Session) async throws {
+        try await session.connection.send(MessageCodec.encode(Envelope(type: type, payload: payload, re: re)))
+    }
+
+    private func sendSealed<P: Codable & Sendable>(_ type: MessageType, _ payload: P, re: String? = nil,
+                                                    to session: Session) async throws {
+        guard let channel = session.channel else { throw ConnectionError.notAuthenticated }
+        let inner = try MessageCodec.encode(Envelope(type: type, payload: payload, re: re))
+        try await sendPlain(.sealed, try channel.seal(inner), to: session)
     }
 
     // MARK: - Helpers
@@ -294,14 +416,20 @@ final class ConnectionManager {
 }
 
 enum ConnectionError: LocalizedError {
-    case handshakeTimedOut
+    case authTimedOut
+    case authFailed(String)
+    case notAuthenticated
+    case unsealedAfterAuth
     case heartbeatTimedOut
     case notAPhone(String)
     case replaced
 
     var errorDescription: String? {
         switch self {
-        case .handshakeTimedOut: "The phone connected but didn't say hello. Update the Android app."
+        case .authTimedOut: "The phone connected but didn't authenticate in time."
+        case .authFailed(let detail): "Authentication failed: \(detail)."
+        case .notAuthenticated: "The phone sent a message before authenticating."
+        case .unsealedAfterAuth: "The phone sent an unencrypted message after authenticating."
         case .heartbeatTimedOut: "The phone stopped responding."
         case .notAPhone(let platform): "A \(platform) client tried to connect as the phone."
         case .replaced: "A newer connection from the phone replaced this one."
@@ -310,14 +438,17 @@ enum ConnectionError: LocalizedError {
 }
 
 extension HelloPayload {
+    /// This Mac's hello, without a nonce (each connection sets its own).
     /// Computed once: `Host.current()` can be slow.
     static let thisMac: HelloPayload = {
         HelloPayload(
+            deviceId: MacIdentity.deviceId,
             deviceName: Host.current().localizedName ?? "Mac",
             model: hardwareModel() ?? "Mac",
             platform: "macos",
             appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
-            capabilities: []
+            capabilities: [],
+            nonce: ""
         )
     }()
 

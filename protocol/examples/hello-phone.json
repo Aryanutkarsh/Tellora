@@ -4,6 +4,8 @@
   "type": "hello",
   "ts": 1764700000000,
   "payload": {
+    "deviceId": "3F2504E0-4F89-11D3-9A0C-0305E82C3301",
+    "nonce": "q83vEjRWeJCrze8SNFZ4kKvN7xI0VniQq83vEjRWeJA=",
     "deviceName": "Galaxy S24",
     "model": "samsung SM-S921B",
     "platform": "android",

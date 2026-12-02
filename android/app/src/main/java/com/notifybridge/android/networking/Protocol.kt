@@ -16,6 +16,9 @@ object Protocol {
 
     object Type {
         const val HELLO = "hello"
+        const val AUTH = "auth"
+        const val AUTH_OK = "auth_ok"
+        const val SEALED = "sealed"
         const val PING = "ping"
         const val PONG = "pong"
         const val ERROR = "error"
@@ -25,6 +28,9 @@ object Protocol {
         const val BAD_MESSAGE = "bad_message"
         const val UNSUPPORTED_VERSION = "unsupported_version"
         const val UNKNOWN_TYPE = "unknown_type"
+        const val NOT_PAIRED = "not_paired"
+        const val NOT_PAIRING = "not_pairing"
+        const val AUTH_FAILED = "auth_failed"
     }
 
     data class Envelope(
@@ -60,16 +66,31 @@ object Protocol {
     }
 
     fun helloPayload(
+        deviceId: String,
         deviceName: String,
         model: String,
         appVersion: String,
+        nonce: String,
         capabilities: List<String> = emptyList(),
     ): JSONObject = JSONObject().apply {
+        put("deviceId", deviceId)
         put("deviceName", deviceName)
         put("model", model)
         put("platform", "android")
         put("appVersion", appVersion)
         put("capabilities", JSONArray(capabilities))
+        put("nonce", nonce)
+    }
+
+    fun authPayload(deviceId: String, mode: String, proof: String): JSONObject = JSONObject().apply {
+        put("deviceId", deviceId)
+        put("mode", mode)
+        put("proof", proof)
+    }
+
+    fun sealedPayload(seq: Long, box: String): JSONObject = JSONObject().apply {
+        put("seq", seq)
+        put("box", box)
     }
 
     fun errorPayload(code: String, message: String): JSONObject = JSONObject().apply {

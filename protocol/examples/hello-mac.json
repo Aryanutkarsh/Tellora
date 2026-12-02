@@ -4,6 +4,8 @@
   "type": "hello",
   "ts": 1764700000120,
   "payload": {
+    "deviceId": "9C858901-8A57-4791-81FE-4C455B099BC9",
+    "nonce": "ESIzRFVmd4iZqrvM3e7/ABEiM0RVZneImaq7zN3u/wA=",
     "deviceName": "MacBook Air",
     "model": "Mac14,2",
     "platform": "macos",

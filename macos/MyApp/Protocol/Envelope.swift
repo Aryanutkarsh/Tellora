@@ -13,6 +13,9 @@ nonisolated enum ProtocolInfo {
 /// (as `IncomingMessage.unknown`) so newer phones don't break older Macs.
 nonisolated enum MessageType: String, Codable, Sendable {
     case hello
+    case auth
+    case authOk = "auth_ok"
+    case sealed
     case ping
     case pong
     case error
@@ -54,23 +57,52 @@ nonisolated struct EnvelopeHeader: Decodable, Sendable {
 
 nonisolated struct EmptyPayload: Codable, Sendable {}
 
-/// `hello`: sent by both sides right after the WebSocket opens.
+/// `hello`: sent by both sides right after the WebSocket opens (unencrypted).
 nonisolated struct HelloPayload: Codable, Sendable, Equatable {
+    /// Stable id of the sending device (UUID string).
+    var deviceId: String
     var deviceName: String
     var model: String
     var platform: String      // "android" | "macos"
     var appVersion: String
     var capabilities: [String]
+    /// 32 random bytes, base64. Fresh for every connection.
+    var nonce: String
+}
+
+/// `auth`: phone → Mac. Proves the phone holds the pairing key.
+nonisolated struct AuthPayload: Codable, Sendable {
+    var deviceId: String
+    /// "pair" (first time, key from the QR code) or "reconnect".
+    var mode: String
+    /// base64 HMAC-SHA256, see SecureChannel.proof.
+    var proof: String
+}
+
+/// `auth_ok`: Mac → phone. Proves the Mac holds the same key.
+nonisolated struct AuthOkPayload: Codable, Sendable {
+    var proof: String
+}
+
+/// `sealed`: an encrypted envelope. Everything after `auth_ok` is sealed.
+nonisolated struct SealedPayload: Codable, Sendable {
+    /// Per-direction counter, starting at 0.
+    var seq: UInt64
+    /// base64 of AES-256-GCM ciphertext || 16-byte tag.
+    var box: String
 }
 
 /// `error`: reports a problem with a received message (`re` points to it).
 nonisolated struct ErrorPayload: Codable, Sendable {
-    var code: String          // e.g. "bad_message", "unsupported_version", "unknown_type"
+    var code: String
     var message: String
 }
 
 nonisolated enum IncomingMessage: Sendable {
     case hello(HelloPayload, EnvelopeHeader)
+    case auth(AuthPayload, EnvelopeHeader)
+    case authOk(AuthOkPayload, EnvelopeHeader)
+    case sealed(SealedPayload, EnvelopeHeader)
     case ping(EnvelopeHeader)
     case pong(EnvelopeHeader)
     case error(ErrorPayload, EnvelopeHeader)
@@ -109,18 +141,19 @@ nonisolated enum MessageCodec {
         guard header.v == ProtocolInfo.version else {
             throw ProtocolError.unsupportedVersion(header.v)
         }
+        func payload<P: Decodable>(_ type: P.Type) throws -> P {
+            try decoder.decode(PayloadOnly<P>.self, from: data).payload
+        }
         do {
             switch MessageType(rawValue: header.type) {
-            case .hello:
-                return .hello(try decoder.decode(PayloadOnly<HelloPayload>.self, from: data).payload, header)
-            case .ping:
-                return .ping(header)
-            case .pong:
-                return .pong(header)
-            case .error:
-                return .error(try decoder.decode(PayloadOnly<ErrorPayload>.self, from: data).payload, header)
-            case nil:
-                return .unknown(header)
+            case .hello: return .hello(try payload(HelloPayload.self), header)
+            case .auth: return .auth(try payload(AuthPayload.self), header)
+            case .authOk: return .authOk(try payload(AuthOkPayload.self), header)
+            case .sealed: return .sealed(try payload(SealedPayload.self), header)
+            case .ping: return .ping(header)
+            case .pong: return .pong(header)
+            case .error: return .error(try payload(ErrorPayload.self), header)
+            case nil: return .unknown(header)
             }
         } catch {
             throw ProtocolError.malformed("bad \(header.type) payload")

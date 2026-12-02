@@ -60,9 +60,7 @@ struct ContentView: View {
                                 subtitle: "Incoming cellular calls from your phone will appear here.",
                                 icon: "phone")
             case .devices:
-                PlaceholderView(title: "Devices",
-                                subtitle: "Paired devices will appear here.",
-                                icon: "laptopcomputer.and.iphone")
+                DevicesView()
             case .clipboard:
                 PlaceholderView(title: "Clipboard",
                                 subtitle: "Share clipboard text between your Mac and phone.",

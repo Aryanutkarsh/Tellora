@@ -22,7 +22,15 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.content.Context
+import android.widget.Toast
+import androidx.compose.ui.platform.LocalContext
+import com.google.mlkit.vision.barcode.common.Barcode
+import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
+import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import com.notifybridge.android.networking.BridgeClient
+import com.notifybridge.android.pairing.PairingOffer
+import com.notifybridge.android.pairing.PairingStore
 
 private val Background = Color(0xFF101114)
 private val CardColor = Color(0xFF1C1E23)
@@ -37,6 +45,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        PairingStore.init(this)
 
         val missing = BridgeClient.requiredPermissions().filter {
             ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED
@@ -126,22 +135,47 @@ fun NotifyBridgeApp() {
     }
 }
 
+/** Opens Google's QR scanner (no camera permission needed) and starts pairing. */
+fun scanPairingCode(context: Context) {
+    val options = GmsBarcodeScannerOptions.Builder()
+        .setBarcodeFormats(Barcode.FORMAT_QR_CODE)
+        .build()
+    GmsBarcodeScanning.getClient(context, options).startScan()
+        .addOnSuccessListener { barcode ->
+            val offer = barcode.rawValue?.let(PairingOffer::parse)
+            if (offer == null) {
+                Toast.makeText(context, "That isn't a NotifyBridge pairing code.", Toast.LENGTH_LONG).show()
+            } else {
+                PairingStore.setPending(offer)
+                BridgeClient.restart()
+                Toast.makeText(context, "Pairing with ${offer.name}…", Toast.LENGTH_SHORT).show()
+            }
+        }
+        .addOnFailureListener { e ->
+            Toast.makeText(context, "Couldn't scan: ${e.message}", Toast.LENGTH_LONG).show()
+        }
+}
+
 @Composable
 fun HomeScreen() {
+    val context = LocalContext.current
     val bridge by BridgeClient.state.collectAsState()
+    val paired by PairingStore.paired.collectAsState()
     val connected = bridge as? BridgeClient.State.Connected
-    val connectionText = when (val b = bridge) {
+    val connectionText = when (bridge) {
         is BridgeClient.State.Connected -> "Connected"
         is BridgeClient.State.Connecting -> "Connecting…"
         BridgeClient.State.Searching -> "Searching…"
         is BridgeClient.State.Waiting -> "Not connected"
+        is BridgeClient.State.NotPaired -> "Not paired"
         BridgeClient.State.Stopped -> "Stopped"
     }
     val macStatus = when (val b = bridge) {
-        is BridgeClient.State.Connected -> "Connected · ${b.host}"
-        is BridgeClient.State.Connecting -> "Connecting to ${b.host}"
+        is BridgeClient.State.Connected -> "Connected · encrypted · ${b.host}"
+        is BridgeClient.State.Connecting -> if (b.pairing) "Pairing at ${b.host}…" else "Connecting to ${b.host}"
         BridgeClient.State.Searching -> "Looking for your Mac on the hotspot"
         is BridgeClient.State.Waiting -> b.reason
+        is BridgeClient.State.NotPaired -> b.reason ?: "Not paired"
         BridgeClient.State.Stopped -> "Not running"
     }
 
@@ -178,25 +212,48 @@ fun HomeScreen() {
         }
 
         Text(
-            "YOUR DEVICES",
+            "YOUR MAC",
             color = Muted,
             fontSize = 12.sp,
             fontWeight = FontWeight.Bold
         )
 
-        DeviceCard(
-            "Samsung Galaxy S24",
-            "This Android device",
-            "This device",
-            "✓"
-        )
-
-        DeviceCard(
-            connected?.macName ?: "MacBook Air",
-            "macOS companion",
-            macStatus,
-            if (connected != null) "✓" else "○"
-        )
+        val mac = paired
+        if (mac == null) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(CardColor, RoundedCornerShape(16.dp))
+                    .padding(16.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp)
+            ) {
+                Text("Pair with your Mac", color = Color.White, fontWeight = FontWeight.Bold)
+                Text(
+                    if (bridge is BridgeClient.State.Connecting) macStatus
+                    else (bridge as? BridgeClient.State.NotPaired)?.reason
+                        ?: "On the Mac, open NotifyBridge → Devices → Pair Phone, then scan the QR code.",
+                    color = Muted,
+                    fontSize = 12.sp
+                )
+                Button(onClick = { scanPairingCode(context) }) {
+                    Text("Scan QR code")
+                }
+            }
+        } else {
+            DeviceCard(
+                connected?.macName ?: mac.name,
+                "Paired Mac",
+                macStatus,
+                if (connected != null) "✓" else "○"
+            )
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                TextButton(onClick = { scanPairingCode(context) }) { Text("Pair again") }
+                TextButton(onClick = {
+                    PairingStore.forget()
+                    BridgeClient.restart()
+                }) { Text("Forget this Mac") }
+            }
+        }
 
         Text(
             "FEATURES",

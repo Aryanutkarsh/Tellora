@@ -2,7 +2,7 @@ import SwiftUI
 
 @main
 struct NotifyBridgeApp: App {
-    @State private var connection = ConnectionManager()
+    @State private var connection = ConnectionManager(pairing: PairingStore())
 
     var body: some Scene {
         WindowGroup {

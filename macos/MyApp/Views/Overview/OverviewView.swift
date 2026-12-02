@@ -134,9 +134,11 @@ struct OverviewView: View {
 
     private var phoneSubtitle: String {
         guard let phone = connection.phone, let host = connection.state.host else {
-            return "Join the phone's hotspot and open NotifyBridge on the phone"
+            return connection.pairing.devices.isEmpty
+                ? "No phone paired yet. Pair one in Devices."
+                : "Join the phone's hotspot and open NotifyBridge on the phone"
         }
-        var parts = ["\(phone.model)", host, "app \(phone.appVersion)"]
+        var parts = ["\(phone.model)", host, "encrypted"]
         if let since = connection.connectedSince {
             parts.append("since \(since.formatted(date: .omitted, time: .shortened))")
         }

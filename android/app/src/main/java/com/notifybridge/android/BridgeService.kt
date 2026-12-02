@@ -33,6 +33,7 @@ class BridgeService : Service() {
                     is BridgeClient.State.Connected -> "Connected to ${state.macName}"
                     is BridgeClient.State.Connecting -> "Connecting to ${state.host}…"
                     BridgeClient.State.Searching -> "Looking for your Mac"
+                    is BridgeClient.State.NotPaired -> "Not paired. Open the app to pair with your Mac."
                     is BridgeClient.State.Waiting -> "Not connected: ${state.reason}"
                     BridgeClient.State.Stopped -> "Stopped"
                 }
