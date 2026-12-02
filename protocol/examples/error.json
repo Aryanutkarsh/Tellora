@@ -1,0 +1,11 @@
+{
+  "v": 1,
+  "id": "5D4C3B2A-1F0E-4D9C-8B7A-695847362514",
+  "type": "error",
+  "ts": 1764700020000,
+  "re": "A1B2C3D4-E5F6-4711-8899-AABBCCDDEEFF",
+  "payload": {
+    "code": "unknown_type",
+    "message": "Unknown message type 'foo'"
+  }
+}

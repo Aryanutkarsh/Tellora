@@ -1,0 +1,10 @@
+# macOS
+.DS_Store
+
+# Xcode per-user state
+xcuserdata/
+*.xcuserstate
+DerivedData/
+
+# Android Studio project settings (per-machine)
+android/.idea/

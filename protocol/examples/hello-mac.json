@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "id": "0B7E5C1D-8A2F-4C3E-B1D9-7E6F5A4B3C2D",
+  "type": "hello",
+  "ts": 1764700000120,
+  "payload": {
+    "deviceName": "MacBook Air",
+    "model": "Mac14,2",
+    "platform": "macos",
+    "appVersion": "1.0",
+    "capabilities": []
+  }
+}

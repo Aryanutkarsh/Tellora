@@ -1,0 +1,129 @@
+import Foundation
+
+/// Constants shared with the Android app. Keep in sync with
+/// `protocol/PROTOCOL.md` and Android's `NetworkConfig` / `Protocol`.
+nonisolated enum ProtocolInfo {
+    static let version = 1
+    static let port: UInt16 = 8765
+    /// The phone connects to ws://<mac-address>:8765/notifybridge.
+    static let path = "/notifybridge"
+}
+
+/// Message types defined in protocol v1. Unknown types are still decoded
+/// (as `IncomingMessage.unknown`) so newer phones don't break older Macs.
+nonisolated enum MessageType: String, Codable, Sendable {
+    case hello
+    case ping
+    case pong
+    case error
+}
+
+/// Every message on the wire is one of these, encoded as JSON.
+nonisolated struct Envelope<Payload: Codable & Sendable>: Codable, Sendable {
+    /// Protocol version of the sender.
+    var v: Int
+    /// Unique message id (UUID string).
+    var id: String
+    /// Message type, see `MessageType`.
+    var type: String
+    /// Sender timestamp, milliseconds since the Unix epoch.
+    var ts: Int64
+    /// Id of the message this one responds to, if any.
+    var re: String?
+    var payload: Payload
+
+    init(type: MessageType, payload: Payload, re: String? = nil) {
+        self.v = ProtocolInfo.version
+        self.id = UUID().uuidString
+        self.type = type.rawValue
+        self.ts = Int64(Date().timeIntervalSince1970 * 1000)
+        self.re = re
+        self.payload = payload
+    }
+}
+
+/// The envelope fields without the payload, used to route a message
+/// before decoding its payload.
+nonisolated struct EnvelopeHeader: Decodable, Sendable {
+    let v: Int
+    let id: String
+    let type: String
+    let ts: Int64
+    let re: String?
+}
+
+nonisolated struct EmptyPayload: Codable, Sendable {}
+
+/// `hello`: sent by both sides right after the WebSocket opens.
+nonisolated struct HelloPayload: Codable, Sendable, Equatable {
+    var deviceName: String
+    var model: String
+    var platform: String      // "android" | "macos"
+    var appVersion: String
+    var capabilities: [String]
+}
+
+/// `error`: reports a problem with a received message (`re` points to it).
+nonisolated struct ErrorPayload: Codable, Sendable {
+    var code: String          // e.g. "bad_message", "unsupported_version", "unknown_type"
+    var message: String
+}
+
+nonisolated enum IncomingMessage: Sendable {
+    case hello(HelloPayload, EnvelopeHeader)
+    case ping(EnvelopeHeader)
+    case pong(EnvelopeHeader)
+    case error(ErrorPayload, EnvelopeHeader)
+    case unknown(EnvelopeHeader)
+}
+
+nonisolated enum ProtocolError: LocalizedError {
+    case malformed(String)
+    case unsupportedVersion(Int)
+
+    var errorDescription: String? {
+        switch self {
+        case .malformed(let detail): "Malformed message: \(detail)"
+        case .unsupportedVersion(let v): "The phone uses protocol version \(v); this Mac supports version \(ProtocolInfo.version). Update both apps."
+        }
+    }
+}
+
+nonisolated enum MessageCodec {
+    private struct PayloadOnly<P: Decodable>: Decodable { let payload: P }
+
+    static func encode<P>(_ envelope: Envelope<P>) throws -> String {
+        let data = try JSONEncoder().encode(envelope)
+        return String(decoding: data, as: UTF8.self)
+    }
+
+    static func decode(_ text: String) throws -> IncomingMessage {
+        let data = Data(text.utf8)
+        let decoder = JSONDecoder()
+        let header: EnvelopeHeader
+        do {
+            header = try decoder.decode(EnvelopeHeader.self, from: data)
+        } catch {
+            throw ProtocolError.malformed(String(text.prefix(120)))
+        }
+        guard header.v == ProtocolInfo.version else {
+            throw ProtocolError.unsupportedVersion(header.v)
+        }
+        do {
+            switch MessageType(rawValue: header.type) {
+            case .hello:
+                return .hello(try decoder.decode(PayloadOnly<HelloPayload>.self, from: data).payload, header)
+            case .ping:
+                return .ping(header)
+            case .pong:
+                return .pong(header)
+            case .error:
+                return .error(try decoder.decode(PayloadOnly<ErrorPayload>.self, from: data).payload, header)
+            case nil:
+                return .unknown(header)
+            }
+        } catch {
+            throw ProtocolError.malformed("bad \(header.type) payload")
+        }
+    }
+}

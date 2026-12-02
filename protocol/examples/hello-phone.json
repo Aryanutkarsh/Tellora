@@ -1,0 +1,13 @@
+{
+  "v": 1,
+  "id": "6F1C2A9E-3B7D-4E0A-9C55-1D2E3F4A5B6C",
+  "type": "hello",
+  "ts": 1764700000000,
+  "payload": {
+    "deviceName": "Galaxy S24",
+    "model": "samsung SM-S921B",
+    "platform": "android",
+    "appVersion": "1.0",
+    "capabilities": []
+  }
+}

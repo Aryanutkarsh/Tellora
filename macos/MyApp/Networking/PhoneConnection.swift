@@ -1,0 +1,106 @@
+import Foundation
+import Network
+
+/// One WebSocket connection from the phone, accepted by the Mac's listener.
+/// Knows nothing about the protocol: it only moves text frames.
+nonisolated final class PhoneConnection: Sendable {
+    let connection: NWConnection
+    /// The phone's address, e.g. "10.63.122.38".
+    let remoteHost: String
+
+    init(_ connection: NWConnection) {
+        self.connection = connection
+        if case .hostPort(let host, _) = connection.endpoint {
+            // Drop any interface scope suffix such as "%en0".
+            remoteHost = "\(host)".split(separator: "%").first.map(String.init) ?? "\(host)"
+        } else {
+            remoteHost = "\(connection.endpoint)"
+        }
+    }
+
+    /// Starts the connection and waits until the WebSocket handshake is done.
+    func start() async throws {
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            let once = OneShot()
+            connection.stateUpdateHandler = { state in
+                switch state {
+                case .ready:
+                    if once.fire() { cont.resume() }
+                case .failed(let error), .waiting(let error):
+                    if once.fire() { cont.resume(throwing: error) }
+                case .cancelled:
+                    if once.fire() { cont.resume(throwing: PhoneConnectionError.closed) }
+                default:
+                    break
+                }
+            }
+            connection.start(queue: .global(qos: .userInitiated))
+        }
+    }
+
+    func send(_ text: String) async throws {
+        let metadata = NWProtocolWebSocket.Metadata(opcode: .text)
+        let context = NWConnection.ContentContext(identifier: "text", metadata: [metadata])
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            connection.send(content: Data(text.utf8), contentContext: context, isComplete: true,
+                            completion: .contentProcessed { error in
+                if let error { cont.resume(throwing: error) } else { cont.resume() }
+            })
+        }
+    }
+
+    /// Waits for the next text frame. Throws when the connection closes or fails.
+    func receive() async throws -> String {
+        while true {
+            let (data, opcode) = try await receiveFrame()
+            switch opcode {
+            case .text, .binary:
+                return String(decoding: data, as: UTF8.self)
+            case .close:
+                throw PhoneConnectionError.closed
+            default:
+                continue  // ping/pong are answered by the WebSocket layer
+            }
+        }
+    }
+
+    private func receiveFrame() async throws -> (Data, NWProtocolWebSocket.Opcode) {
+        try await withCheckedThrowingContinuation { cont in
+            connection.receiveMessage { content, context, _, error in
+                if let error {
+                    cont.resume(throwing: error)
+                    return
+                }
+                guard let metadata = context?.protocolMetadata(definition: NWProtocolWebSocket.definition)
+                        as? NWProtocolWebSocket.Metadata else {
+                    cont.resume(throwing: PhoneConnectionError.closed)
+                    return
+                }
+                cont.resume(returning: (content ?? Data(), metadata.opcode))
+            }
+        }
+    }
+
+    func close() {
+        connection.cancel()
+    }
+}
+
+nonisolated enum PhoneConnectionError: LocalizedError {
+    case closed
+
+    var errorDescription: String? { "The phone closed the connection." }
+}
+
+/// Lets several callbacks race while making sure only the first one wins.
+nonisolated final class OneShot: @unchecked Sendable {
+    private let lock = NSLock()
+    private var fired = false
+
+    func fire() -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        if fired { return false }
+        fired = true
+        return true
+    }
+}

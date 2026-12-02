@@ -1,0 +1,79 @@
+package com.notifybridge.android.networking
+
+import org.json.JSONArray
+import org.json.JSONObject
+import java.util.UUID
+
+/**
+ * NotifyBridge wire protocol v1. Keep in sync with protocol/PROTOCOL.md
+ * and the Mac's Protocol/Envelope.swift.
+ *
+ * Every message is a JSON envelope:
+ * {"v":1,"id":"<uuid>","type":"<type>","ts":<epoch ms>,"re":"<id>"?,"payload":{...}}
+ */
+object Protocol {
+    const val VERSION = NetworkConfig.PROTOCOL_VERSION
+
+    object Type {
+        const val HELLO = "hello"
+        const val PING = "ping"
+        const val PONG = "pong"
+        const val ERROR = "error"
+    }
+
+    object ErrorCode {
+        const val BAD_MESSAGE = "bad_message"
+        const val UNSUPPORTED_VERSION = "unsupported_version"
+        const val UNKNOWN_TYPE = "unknown_type"
+    }
+
+    data class Envelope(
+        val v: Int,
+        val id: String,
+        val type: String,
+        val ts: Long,
+        val re: String?,
+        val payload: JSONObject,
+    )
+
+    fun encode(type: String, payload: JSONObject = JSONObject(), re: String? = null): String =
+        JSONObject().apply {
+            put("v", VERSION)
+            put("id", UUID.randomUUID().toString())
+            put("type", type)
+            put("ts", System.currentTimeMillis())
+            if (re != null) put("re", re)
+            put("payload", payload)
+        }.toString()
+
+    /** Throws [org.json.JSONException] if [text] is not a valid envelope. */
+    fun decode(text: String): Envelope {
+        val o = JSONObject(text)
+        return Envelope(
+            v = o.getInt("v"),
+            id = o.getString("id"),
+            type = o.getString("type"),
+            ts = o.getLong("ts"),
+            re = if (o.has("re") && !o.isNull("re")) o.getString("re") else null,
+            payload = o.optJSONObject("payload") ?: JSONObject(),
+        )
+    }
+
+    fun helloPayload(
+        deviceName: String,
+        model: String,
+        appVersion: String,
+        capabilities: List<String> = emptyList(),
+    ): JSONObject = JSONObject().apply {
+        put("deviceName", deviceName)
+        put("model", model)
+        put("platform", "android")
+        put("appVersion", appVersion)
+        put("capabilities", JSONArray(capabilities))
+    }
+
+    fun errorPayload(code: String, message: String): JSONObject = JSONObject().apply {
+        put("code", code)
+        put("message", message)
+    }
+}

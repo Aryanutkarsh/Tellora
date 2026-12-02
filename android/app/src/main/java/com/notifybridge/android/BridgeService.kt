@@ -1,0 +1,61 @@
+package com.notifybridge.android
+
+import android.app.*
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.IBinder
+import com.notifybridge.android.networking.BridgeClient
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+
+/** Foreground service that keeps the phone connected to the Mac. */
+class BridgeService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val channelId = "bridge"
+
+    override fun onCreate() {
+        super.onCreate()
+        getSystemService(NotificationManager::class.java).createNotificationChannel(
+            NotificationChannel(channelId, "NotifyBridge connection", NotificationManager.IMPORTANCE_LOW)
+        )
+        startForeground(1, notification("Looking for your Mac"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
+
+        BridgeClient.start(this, scope)
+
+        // Keep the ongoing notification in step with the connection.
+        scope.launch {
+            BridgeClient.state.collect { state ->
+                val text = when (state) {
+                    is BridgeClient.State.Connected -> "Connected to ${state.macName}"
+                    is BridgeClient.State.Connecting -> "Connecting to ${state.host}…"
+                    BridgeClient.State.Searching -> "Looking for your Mac"
+                    is BridgeClient.State.Waiting -> "Not connected: ${state.reason}"
+                    BridgeClient.State.Stopped -> "Stopped"
+                }
+                getSystemService(NotificationManager::class.java).notify(1, notification(text))
+            }
+        }
+    }
+
+    private fun notification(text: String): Notification =
+        Notification.Builder(this, channelId)
+            .setContentTitle("NotifyBridge")
+            .setContentText(text)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .build()
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        BridgeClient.stop()
+        scope.cancel()
+        super.onDestroy()
+    }
+}
