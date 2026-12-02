@@ -118,6 +118,12 @@ final class NotificationService {
         lastError = nil
     }
 
+    func showMissedCall(_ call: PhoneCall) {
+        guard bannersEnabled else { return }
+        banners.showSimple(id: "call-\(call.callId)", title: "Missed call",
+                           body: [call.displayName, call.secondaryText].compactMap { $0 }.joined(separator: " · "))
+    }
+
     private func send<P: Codable & Sendable>(_ type: String, _ payload: P) {
         guard let connection else { return }
         Task {

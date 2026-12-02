@@ -11,6 +11,12 @@
     <!-- Android 17+: needed to connect to the Mac on the hotspot ("Nearby devices") -->
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
+    <!-- CallBridge: call state, caller number and name, answer / decline / end -->
+    <uses-permission android:name="android.permission.READ_PHONE_STATE" />
+    <uses-permission android:name="android.permission.READ_CALL_LOG" />
+    <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
+    <uses-permission android:name="android.permission.READ_CONTACTS" />
+
     <!-- Lets the notification listener read other apps' names and icons. -->
     <queries>
         <intent>

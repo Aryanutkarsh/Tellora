@@ -56,9 +56,7 @@ struct ContentView: View {
             case .notifications:
                 NotificationsView()
             case .calls:
-                PlaceholderView(title: "CallBridge",
-                                subtitle: "Incoming cellular calls from your phone will appear here.",
-                                icon: "phone")
+                CallBridgeView()
             case .devices:
                 DevicesView()
             case .clipboard:

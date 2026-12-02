@@ -8,6 +8,7 @@ import android.provider.Settings
 import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.notifybridge.android.calls.CallMonitor
 import com.notifybridge.android.notifications.NotifyListener
 import com.notifybridge.android.pairing.PairingOffer
 import com.notifybridge.android.pairing.PairingStore
@@ -101,6 +102,7 @@ object BridgeClient {
     fun requiredPermissions(): List<String> = buildList {
         if (Build.VERSION.SDK_INT >= 33) add(Manifest.permission.POST_NOTIFICATIONS)
         if (Build.VERSION.SDK_INT >= 37) add(ACCESS_LOCAL_NETWORK)
+        addAll(CallMonitor.permissions)
     }
 
     private fun hasLocalNetworkPermission(context: Context): Boolean =
@@ -314,6 +316,8 @@ object BridgeClient {
                         while (outbox.tryReceive().isSuccess) { /* drain */ }
                         val authed = channel!!
                         sendSealed(authed, Protocol.Type.NOTIFICATION_LIST, NotifyListener.snapshot(context))
+                        sendSealed(authed, Protocol.Type.CALL_ACCESS, CallMonitor.accessJson())
+                        CallMonitor.current?.let { sendSealed(authed, Protocol.Type.CALL_STATE, it.toJson()) }
                         launch {
                             for ((type, payload) in outbox) sendSealed(authed, type, payload)
                         }
@@ -365,6 +369,15 @@ object BridgeClient {
                 Log.i(TAG, "Action $index on $key: ${error ?: "ok"}")
                 sendSealed(channel, Protocol.Type.NOTIFICATION_ACTION_RESULT, JSONObject()
                     .put("key", key).put("actionIndex", index).put("ok", error == null)
+                    .put("message", error ?: JSONObject.NULL), re = message.id)
+            }
+
+            Protocol.Type.CALL_ACTION -> {
+                val action = message.payload.optString("action")
+                val error = CallMonitor.perform(action)
+                Log.i(TAG, "Call action $action: ${error ?: "ok"}")
+                sendSealed(channel, Protocol.Type.CALL_ACTION_RESULT, JSONObject()
+                    .put("action", action).put("ok", error == null)
                     .put("message", error ?: JSONObject.NULL), re = message.id)
             }
 

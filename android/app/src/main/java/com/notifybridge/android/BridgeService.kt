@@ -4,6 +4,7 @@ import android.app.*
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import com.notifybridge.android.calls.CallMonitor
 import com.notifybridge.android.networking.BridgeClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +26,7 @@ class BridgeService : Service() {
         startForeground(1, notification("Looking for your Mac"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
 
         BridgeClient.start(this, scope)
+        CallMonitor.start(this)
 
         // Keep the ongoing notification in step with the connection.
         scope.launch {
@@ -56,6 +58,7 @@ class BridgeService : Service() {
 
     override fun onDestroy() {
         BridgeClient.stop()
+        CallMonitor.stop()
         scope.cancel()
         super.onDestroy()
     }

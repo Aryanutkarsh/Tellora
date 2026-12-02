@@ -10,6 +10,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -28,7 +29,10 @@ import androidx.compose.ui.platform.LocalContext
 import com.google.mlkit.vision.barcode.common.Barcode
 import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
+import androidx.activity.compose.rememberLauncherForActivityResult
+import com.notifybridge.android.calls.CallMonitor
 import com.notifybridge.android.networking.BridgeClient
+import com.notifybridge.android.networking.Protocol
 import com.notifybridge.android.notifications.NotifyListener
 import kotlinx.coroutines.delay
 import com.notifybridge.android.pairing.PairingOffer
@@ -43,7 +47,11 @@ class MainActivity : ComponentActivity() {
 
     private val permissionRequest = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions()
-    ) { startBridge() }   // start the bridge whatever the user chose; it reports what's missing
+    ) {
+        // Start the bridge whatever the user chose; it reports what's missing.
+        startBridge()
+        BridgeClient.sendIfConnected(Protocol.Type.CALL_ACCESS, CallMonitor.accessJson())
+    }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -205,12 +213,7 @@ fun HomeScreen() {
                 "◉",
                 Modifier.weight(1f)
             )
-            StatusCard(
-                "CallBridge",
-                "Inactive",
-                "☎",
-                Modifier.weight(1f)
-            )
+            CallBridgeStatusCard(Modifier.weight(1f))
         }
 
         Text(
@@ -268,6 +271,36 @@ fun HomeScreen() {
         FeatureCard("CallBridge", "Control supported cellular calls")
         FeatureCard("Clipboard", "Share copied content")
         FeatureCard("File Transfer", "Send files between devices")
+    }
+}
+
+/** CallBridge status; tapping asks for the call permissions if any are missing. */
+@Composable
+fun CallBridgeStatusCard(modifier: Modifier = Modifier) {
+    val context = LocalContext.current
+    fun missing() = CallMonitor.permissions.filter {
+        ContextCompat.checkSelfPermission(context, it) != PackageManager.PERMISSION_GRANTED
+    }
+    var missingCount by remember { mutableIntStateOf(missing().size) }
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        missingCount = missing().size
+        BridgeClient.sendIfConnected(Protocol.Type.CALL_ACCESS, CallMonitor.accessJson())
+    }
+    Column(
+        modifier = modifier
+            .background(CardColor, RoundedCornerShape(16.dp))
+            .clickable(enabled = missingCount > 0) { launcher.launch(missing().toTypedArray()) }
+            .padding(15.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        Text("☎", color = Accent, fontSize = 23.sp)
+        Text("CallBridge", color = Muted, fontSize = 12.sp)
+        Text(
+            if (missingCount == 0) "Ready" else "Tap to allow calls",
+            color = Color.White,
+            fontWeight = FontWeight.SemiBold,
+            fontSize = 14.sp
+        )
     }
 }
 

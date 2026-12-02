@@ -65,6 +65,15 @@ final class MacNotifier: NSObject, UNUserNotificationCenterDelegate {
         }
     }
 
+    /// A banner with no actions, e.g. a missed call.
+    func showSimple(id: String, title: String, body: String) {
+        let content = UNMutableNotificationContent()
+        content.title = title
+        content.body = body
+        content.sound = .default
+        center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil))
+    }
+
     func remove(key: String) {
         center.removeDeliveredNotifications(withIdentifiers: [key])
     }

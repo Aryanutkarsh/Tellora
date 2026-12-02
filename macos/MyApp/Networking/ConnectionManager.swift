@@ -32,6 +32,7 @@ final class ConnectionManager {
 
     let pairing: PairingStore
     let notifications: NotificationService
+    let calls: CallService
 
     // MARK: Timing
 
@@ -66,10 +67,15 @@ final class ConnectionManager {
     @ObservationIgnored private var sessions: [ObjectIdentifier: Session] = [:]
     @ObservationIgnored private let log = Logger(subsystem: "com.notifybridge.mac", category: "connection")
 
-    init(pairing: PairingStore, notifications: NotificationService = NotificationService()) {
+    init(pairing: PairingStore,
+         notifications: NotificationService = NotificationService(),
+         calls: CallService = CallService()) {
         self.pairing = pairing
         self.notifications = notifications
+        self.calls = calls
         notifications.connection = self
+        calls.connection = self
+        calls.onMissedCall = { [weak notifications] call in notifications?.showMissedCall(call) }
     }
 
     // MARK: - Control
@@ -192,6 +198,7 @@ final class ConnectionManager {
         phone = nil
         connectedSince = nil
         notifications.phoneDisconnected()
+        calls.phoneDisconnected()
     }
 
     private func runSession(_ session: Session) async {
@@ -235,6 +242,7 @@ final class ConnectionManager {
         phone = nil
         connectedSince = nil
         notifications.phoneDisconnected()
+        calls.phoneDisconnected()
         record(reason)
         log.notice("Session with \(host, privacy: .public) ended: \(reason, privacy: .public)")
         if listener != nil { state = .waitingForPhone }
@@ -366,7 +374,8 @@ final class ConnectionManager {
         case .error(let error, _):
             record("Phone reported an error: \(error.message) (\(error.code)).")
         case .other(let header, let raw):
-            if !notifications.handle(type: header.type, raw: raw) {
+            if !notifications.handle(type: header.type, raw: raw),
+               !calls.handle(type: header.type, raw: raw) {
                 log.info("Unhandled message type \(header.type, privacy: .public)")
             }
         default:

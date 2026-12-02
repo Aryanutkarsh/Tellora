@@ -266,6 +266,53 @@ notification except ongoing, foreground-service, group-summary and its own.
 While disconnected, the phone drops updates; the next `notification_list`
 brings the Mac back in sync.
 
+## CallBridge (sealed)
+
+Ordinary cellular calls on the phone. **Audio stays on the phone**: Android
+doesn't let ordinary apps route SIM-call audio to another device.
+
+Phone permissions (runtime): `READ_PHONE_STATE` (call state),
+`READ_CALL_LOG` (numbers), `READ_CONTACTS` (names, photos),
+`ANSWER_PHONE_CALLS` (answer / decline / end). The phone uses the
+`ACTION_PHONE_STATE_CHANGED` broadcast and
+`TelecomManager.acceptRingingCall()` / `endCall()`. These are deprecated in
+favour of `InCallService` / `CallScreeningService`, which would require
+NotifyBridge to replace the phone app or the spam filter. The ringer can't be
+silenced (system-only permission), and emergency calls can't be ended.
+
+### Call object
+
+```json
+{
+  "callId": "b7c9…",
+  "direction": "incoming",
+  "number": "+91 98765 43210",
+  "name": "Alex",
+  "photo": "<base64 JPEG or null>",
+  "state": "ringing",
+  "startedAt": null,
+  "endedReason": null
+}
+```
+
+| Field | Meaning |
+|---|---|
+| `callId` | Made up by the phone for each call. |
+| `direction` | `incoming` \| `outgoing` |
+| `number` / `name` / `photo` | Null when unknown or not permitted. |
+| `state` | `ringing` → `active` → `ended`; outgoing calls start at `active`. |
+| `startedAt` | Epoch ms (phone clock) when answered. The Mac times calls with its own clock. |
+| `endedReason` | With `ended`: `missed`, `declined` (from the Mac) or `completed`. |
+
+### Messages
+
+| Type | Direction | Payload |
+|---|---|---|
+| `call_access` | phone → Mac | `{"callState", "callerNumber", "callerName", "control"}`: booleans for the permissions above. Sent after authentication and when permissions change. |
+| `call_state` | phone → Mac | A call object, on every change. After authentication the phone resends the current call, if any. |
+| `call_action` | Mac → phone | `{"action": "answer" \| "decline" \| "end"}` |
+| `call_action_result` | phone → Mac | `{"action", "ok": bool, "message": "error or null"}` |
+
 ## Planned message types (not implemented)
 
 These names are reserved. Their schemas will be added here as each feature
@@ -274,6 +321,5 @@ is built.
 | Phase | Types |
 |---|---|
 | Status | `device_status` |
-| CallBridge | `incoming_call`, `call_state`, `answer_call`, `reject_call`, `end_call` |
 | Clipboard | `clipboard_update` |
 | Files | `file_transfer_request`, `file_transfer_progress`, `file_transfer_complete` |

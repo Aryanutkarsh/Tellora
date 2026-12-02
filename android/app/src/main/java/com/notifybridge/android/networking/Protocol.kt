@@ -30,6 +30,12 @@ object Protocol {
         const val NOTIFICATION_DISMISS = "notification_dismiss"
         const val NOTIFICATION_ACTION = "notification_action"
         const val NOTIFICATION_ACTION_RESULT = "notification_action_result"
+
+        // CallBridge
+        const val CALL_ACCESS = "call_access"
+        const val CALL_STATE = "call_state"
+        const val CALL_ACTION = "call_action"
+        const val CALL_ACTION_RESULT = "call_action_result"
     }
 
     object ErrorCode {
