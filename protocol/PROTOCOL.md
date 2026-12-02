@@ -215,6 +215,16 @@ Empty payload. `re` must be the `ping`'s `id`.
 | `auth_failed` | The proof didn't match. |
 | `not_a_phone` | Sent by the Mac when a non-Android client says `hello`; the connection closes. |
 
+## Device status (sealed)
+
+| Type | Direction | Payload |
+|---|---|---|
+| `device_status` | phone → Mac | `{"battery": 0–100, "charging": bool, "network": "5G" \| "4G" \| "3G" \| "2G" \| "Wi-Fi calling" \| null}` |
+
+Sent right after authentication and whenever any value changes (the phone
+listens to `ACTION_BATTERY_CHANGED`). `network` needs `READ_PHONE_STATE`
+and is null without it.
+
 ## Notifications (sealed)
 
 Requires **Notification access** on the phone (Settings → Notifications →

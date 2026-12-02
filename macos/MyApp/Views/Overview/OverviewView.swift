@@ -18,7 +18,7 @@ struct OverviewView: View {
                     StatusCard(
                         title: "Phone",
                         value: connection.phone?.deviceName ?? "Not connected",
-                        detail: connection.phone?.model,
+                        detail: phoneDetail,
                         icon: "smartphone",
                         color: connection.state.isConnected ? .green : .secondary
                     )
@@ -51,6 +51,14 @@ struct OverviewView: View {
     }
 
     // MARK: - Sections
+
+    private var phoneDetail: String? {
+        guard let phone = connection.phone else { return nil }
+        guard let status = connection.phoneStatus else { return phone.model }
+        var parts = ["Battery \(status.battery)%\(status.charging ? " ⚡︎" : "")"]
+        if let network = status.network { parts.append(network) }
+        return parts.joined(separator: " · ")
+    }
 
     private var notificationSummary: String {
         let service = connection.notifications

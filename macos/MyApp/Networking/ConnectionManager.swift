@@ -29,6 +29,8 @@ final class ConnectionManager {
     private(set) var connectedSince: Date?
     private(set) var lastMessageAt: Date?
     private(set) var activity: [ActivityEntry] = []
+    /// The connected phone's battery and network, from `device_status`.
+    private(set) var phoneStatus: DeviceStatusPayload?
 
     let pairing: PairingStore
     let notifications: NotificationService
@@ -251,6 +253,7 @@ final class ConnectionManager {
         current = nil
         phone = nil
         connectedSince = nil
+        phoneStatus = nil
         notifications.phoneDisconnected()
         calls.phoneDisconnected()
         clipboard.phoneDisconnected()
@@ -399,7 +402,9 @@ final class ConnectionManager {
         case .error(let error, _):
             record("Phone reported an error: \(error.message) (\(error.code)).")
         case .other(let header, let raw):
-            if !notifications.handle(type: header.type, raw: raw),
+            if header.type == "device_status" {
+                phoneStatus = try? MessageCodec.payload(DeviceStatusPayload.self, from: raw)
+            } else if !notifications.handle(type: header.type, raw: raw),
                !calls.handle(type: header.type, raw: raw),
                !clipboard.handle(type: header.type, raw: raw),
                !files.handle(type: header.type, raw: raw) {

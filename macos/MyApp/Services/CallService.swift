@@ -26,6 +26,15 @@ final class CallService {
     /// An action sent and not yet answered, to show progress on the buttons.
     private(set) var pendingAction: String?
     private(set) var lastError: String?
+    /// Show the floating call panel for ringing and active calls.
+    var panelEnabled: Bool {
+        get { access(keyPath: \.panelEnabled); return UserDefaults.standard.object(forKey: "callPanelEnabled") as? Bool ?? true }
+        set {
+            withMutation(keyPath: \.panelEnabled) { UserDefaults.standard.set(newValue, forKey: "callPanelEnabled") }
+            if !newValue { panel.hide() }
+        }
+    }
+
     /// Bumped when the call panel is clicked; the main window shows CallBridge.
     private(set) var showCallBridgeRequest = 0
 
@@ -71,11 +80,11 @@ final class CallService {
         case .ringing, .dialing:
             current = call
             activeSince = nil
-            panel.show()
+            if panelEnabled { panel.show() }
         case .active:
             if current?.state != .active || current?.callId != call.callId { activeSince = .now }
             current = call
-            panel.show()
+            if panelEnabled { panel.show() }
         case .ended:
             // A second "ended" for the same call carries the call-log talk time.
             if let index = history.firstIndex(where: { $0.call.callId == call.callId }) {

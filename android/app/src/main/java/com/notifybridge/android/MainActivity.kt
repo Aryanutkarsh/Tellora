@@ -221,6 +221,8 @@ fun HomeScreen() {
             )
         }
 
+        SetupCard()
+
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
             StatusCard(
                 "Connection",

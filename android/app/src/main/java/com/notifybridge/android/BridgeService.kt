@@ -9,6 +9,7 @@ import com.notifybridge.android.calls.CallMonitor
 import com.notifybridge.android.clipboard.ClipboardSendActivity
 import com.notifybridge.android.clipboard.ClipboardWatcher
 import com.notifybridge.android.files.FileTransfers
+import com.notifybridge.android.status.DeviceStatus
 import android.net.Uri
 import androidx.core.content.IntentCompat
 import com.notifybridge.android.networking.BridgeClient
@@ -40,6 +41,7 @@ class BridgeService : Service() {
         BridgeClient.start(this, scope)
         CallMonitor.start(this)
         ClipboardWatcher.start(this, scope)
+        DeviceStatus.start(this)
 
         // Keep the ongoing notification in step with the connection.
         scope.launch {
@@ -91,6 +93,7 @@ class BridgeService : Service() {
         BridgeClient.stop()
         CallMonitor.stop()
         ClipboardWatcher.stop(this)
+        DeviceStatus.stop()
         scope.cancel()
         super.onDestroy()
     }

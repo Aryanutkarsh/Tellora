@@ -11,6 +11,7 @@ import androidx.core.content.ContextCompat
 import com.notifybridge.android.calls.CallMonitor
 import com.notifybridge.android.clipboard.ClipboardSync
 import com.notifybridge.android.files.FileTransfers
+import com.notifybridge.android.status.DeviceStatus
 import com.notifybridge.android.notifications.NotifyListener
 import com.notifybridge.android.pairing.PairingOffer
 import com.notifybridge.android.pairing.PairingStore
@@ -350,6 +351,7 @@ object BridgeClient {
                         sendSealed(authed, Protocol.Type.NOTIFICATION_LIST, NotifyListener.snapshot(context))
                         sendSealed(authed, Protocol.Type.CALL_ACCESS, CallMonitor.accessJson())
                         CallMonitor.current?.let { sendSealed(authed, Protocol.Type.CALL_STATE, it.toJson()) }
+                        sendSealed(authed, DeviceStatus.TYPE, DeviceStatus.snapshot())
                         launch {
                             for ((type, payload) in outbox) sendSealed(authed, type, payload)
                         }

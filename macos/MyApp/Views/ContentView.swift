@@ -64,9 +64,7 @@ struct ContentView: View {
             case .files:
                 FileTransferView()
             case .settings:
-                PlaceholderView(title: "Settings",
-                                subtitle: "Configure NotifyBridge.",
-                                icon: "gearshape")
+                SettingsView()
             }
         }
         .frame(minWidth: 850, minHeight: 580)

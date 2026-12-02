@@ -8,3 +8,7 @@ DerivedData/
 
 # Android Studio project settings (per-machine)
 android/.idea/
+
+# Release builds
+dist/
+build/

@@ -97,6 +97,15 @@ nonisolated struct SealedPayload: Codable, Sendable {
     var box: String
 }
 
+/// `device_status`: phone → Mac, the phone's battery and network.
+nonisolated struct DeviceStatusPayload: Codable, Sendable, Equatable {
+    /// 0–100.
+    let battery: Int
+    let charging: Bool
+    /// "5G", "4G", "3G", "Wi-Fi"… or nil if unknown.
+    let network: String?
+}
+
 /// `error`: reports a problem with a received message (`re` points to it).
 nonisolated struct ErrorPayload: Codable, Sendable {
     var code: String
