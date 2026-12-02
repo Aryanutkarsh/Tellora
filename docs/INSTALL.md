@@ -7,7 +7,15 @@ phone's hotspot. Nothing goes through the internet or a cloud service.
 
 **You need**
 - An Android phone running Android 10 or newer
-- A Mac running macOS 14 (Sonoma) or newer
+- A Mac running **macOS 14 (Sonoma) or newer**. Check under  → About This Mac.
+  NotifyBridge does **not** run on macOS 13 (Ventura) or 12 (Monterey).
+  If your Mac is older, see if it can update (System Settings → General →
+  Software Update). These Macs can run Sonoma or newer:
+  - MacBook Air 2018 or later
+  - MacBook Pro 2018 or later
+  - Mac mini 2018 or later
+  - iMac 2019 or later, iMac Pro (2017)
+  - Mac Pro 2019 or later, Mac Studio (all)
 - Both on the **same Wi-Fi**, or the Mac joined to the **phone's hotspot**
 
 You should have two files:
@@ -29,8 +37,9 @@ You should have two files:
    - **Notifications**: click **Allow**, so phone notifications show as banners.
    - **Local network** (if asked): click **Allow**.
    - **Clipboard / paste access** (the first time you copy something): choose
-     **Allow**. To stop being asked, set NotifyBridge to *Always Allow* in
-     System Settings → Privacy & Security.
+     **Allow**. To stop being asked, set NotifyBridge to **Always Allow** in
+     System Settings → Privacy & Security. Copying on the Mac then reaches
+     the phone automatically.
 
 Optional: in NotifyBridge → **Settings**, turn on **Open NotifyBridge at login**.
 A small phone icon in the menu bar shows the connection status.
@@ -77,6 +86,51 @@ your two devices have.
 | **Clipboard** | Copy on the Mac, paste on the phone. Automatic. From the phone: select text → **Send to Mac** (or Share → Send to Mac). |
 | **Files** | Mac → phone: drag files onto **File Transfer**. Phone → Mac: Share → **Send file to Mac**. Files arrive in *Downloads/NotifyBridge* on both. |
 
+## Optional: automatic phone → Mac clipboard
+
+Out of the box, the clipboard works like this:
+
+- **Mac → phone: automatic.** Copy on the Mac, paste on the phone.
+- **Phone → Mac: one tap.** Select text → **Send to Mac** (or Share → Send to Mac).
+
+Phone → Mac can be automatic too, but Android only allows it after a
+one-time step **from a computer**. Android 10+ stops background apps from
+reading the clipboard, and the permission NotifyBridge uses to get around
+that (`READ_LOGS`) can only be granted over USB. It takes about 5 minutes:
+
+1. **Turn on USB debugging on the phone**
+   - Settings → About phone → Software information → tap **Build number**
+     7 times (enter your PIN if asked). "Developer options" appears.
+   - Settings → Developer options → turn on **USB debugging**.
+2. **Install Google's `adb` tool on the Mac.** Either:
+   - download **SDK Platform-Tools for Mac** from
+     <https://developer.android.com/tools/releases/platform-tools>, unzip it,
+     and open Terminal in that `platform-tools` folder, or
+   - with Homebrew: `brew install --cask android-platform-tools`
+3. **Plug the phone into the Mac** with a USB cable. On the phone, tap
+   **Allow** on "Allow USB debugging?".
+4. **Run this in Terminal** (use `./adb` instead of `adb` if you downloaded
+   the zip):
+   ```
+   adb shell pm grant com.notifybridge.android android.permission.READ_LOGS
+   ```
+   No output means it worked.
+5. **On the phone, open NotifyBridge.** In the setup card, tap **Allow** next
+   to **Display over other apps** and turn it on. If Android asks
+   **"Allow NotifyBridge to access all device logs?"**, tap **Allow**.
+
+Copies on the phone now reach the Mac on their own. You can unplug the
+cable and turn USB debugging back off.
+
+Good to know:
+- The permission survives restarts and app updates. It's only lost if you
+  **uninstall** NotifyBridge; then repeat step 4.
+- After a phone restart or an app update, Android may ask about **device
+  logs** again. Tap **Allow**.
+- On each copy the screen may **flicker briefly**: NotifyBridge has to come
+  to the front for a split second to read the clipboard. An open keyboard
+  may close.
+
 ## If something doesn't work
 
 - **"Mac not found"**: both devices must be on the same network. Some public
@@ -95,6 +149,5 @@ your two devices have.
   doesn't tell apps when the other person picks up. The real talk time
   appears in the call history afterwards.
 - Copying on the phone needs one tap (**Send to Mac**), because Android only
-  lets the open app read the clipboard. *Advanced:* with a computer and USB
-  debugging, `adb shell pm grant com.notifybridge.android android.permission.READ_LOGS`
-  makes it automatic (then allow **Display over other apps** in the app's setup card).
+  lets the open app read the clipboard, unless you do the
+  [one-time computer step](#optional-automatic-phone--mac-clipboard) above.
