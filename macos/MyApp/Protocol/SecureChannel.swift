@@ -42,27 +42,37 @@ nonisolated final class SecureChannel {
 
     /// Encrypts one plaintext envelope (JSON text).
     func seal(_ plaintext: String) throws -> SealedPayload {
-        let seq = sendSeq
-        let box = try AES.GCM.seal(Data(plaintext.utf8), using: sendKey, nonce: Self.nonce(seq))
-        sendSeq += 1
-        return SealedPayload(seq: seq, box: (box.ciphertext + box.tag).base64EncodedString())
+        let (seq, box) = try sealData(Data(plaintext.utf8))
+        return SealedPayload(seq: seq, box: box.base64EncodedString())
     }
 
     /// Decrypts one sealed payload back to the plaintext envelope.
     func open(_ sealed: SealedPayload) throws -> String {
-        guard sealed.seq == receiveSeq else {
-            throw ChannelError.outOfOrder(expected: receiveSeq, got: sealed.seq)
+        guard let box = Data(base64Encoded: sealed.box) else { throw ChannelError.badBox }
+        return String(decoding: try openData(seq: sealed.seq, box: box), as: UTF8.self)
+    }
+
+    /// Encrypts bytes; returns the sequence number used and ciphertext || tag.
+    /// Text and binary frames share one counter per direction.
+    func sealData(_ plaintext: Data) throws -> (seq: UInt64, box: Data) {
+        let seq = sendSeq
+        let box = try AES.GCM.seal(plaintext, using: sendKey, nonce: Self.nonce(seq))
+        sendSeq += 1
+        return (seq, box.ciphertext + box.tag)
+    }
+
+    func openData(seq: UInt64, box combined: Data) throws -> Data {
+        guard seq == receiveSeq else {
+            throw ChannelError.outOfOrder(expected: receiveSeq, got: seq)
         }
-        guard let combined = Data(base64Encoded: sealed.box), combined.count >= 16 else {
-            throw ChannelError.badBox
-        }
+        guard combined.count >= 16 else { throw ChannelError.badBox }
         do {
-            let box = try AES.GCM.SealedBox(nonce: Self.nonce(sealed.seq),
+            let box = try AES.GCM.SealedBox(nonce: Self.nonce(seq),
                                             ciphertext: combined.dropLast(16),
                                             tag: combined.suffix(16))
             let plaintext = try AES.GCM.open(box, using: receiveKey)
             receiveSeq += 1
-            return String(decoding: plaintext, as: UTF8.self)
+            return plaintext
         } catch {
             throw ChannelError.badBox
         }

@@ -27,29 +27,42 @@ class SecureChannel(key: ByteArray, macNonce: ByteArray, phoneNonce: ByteArray) 
     data class Sealed(val seq: Long, val box: String)
 
     /** Encrypts one plaintext envelope (JSON text). */
-    @Synchronized
     fun seal(plaintext: String): Sealed {
-        val seq = sendSeq
-        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-        cipher.init(Cipher.ENCRYPT_MODE, sendKey, GCMParameterSpec(128, nonce(seq)))
-        val box = cipher.doFinal(plaintext.toByteArray(Charsets.UTF_8)) // ciphertext || tag
-        sendSeq++
+        val (seq, box) = sealBytes(plaintext.toByteArray(Charsets.UTF_8))
         return Sealed(seq, Base64.encodeToString(box, Base64.NO_WRAP))
     }
 
     /** Decrypts one sealed payload back to the plaintext envelope. */
-    @Synchronized
     fun open(seq: Long, box: String): String {
+        val bytes = try { Base64.decode(box, Base64.NO_WRAP) } catch (e: Exception) {
+            throw ChannelException("A message failed to decrypt. The keys don't match or it was tampered with.")
+        }
+        return String(openBytes(seq, bytes), Charsets.UTF_8)
+    }
+
+    /** Encrypts bytes; returns the sequence number used and ciphertext || tag. Shares the text counter. */
+    @Synchronized
+    fun sealBytes(plaintext: ByteArray): Pair<Long, ByteArray> {
+        val seq = sendSeq
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, sendKey, GCMParameterSpec(128, nonce(seq)))
+        val box = cipher.doFinal(plaintext)
+        sendSeq++
+        return seq to box
+    }
+
+    @Synchronized
+    fun openBytes(seq: Long, box: ByteArray): ByteArray {
         if (seq != receiveSeq) throw ChannelException("Message out of order (expected $receiveSeq, got $seq)")
         val plaintext = try {
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.DECRYPT_MODE, receiveKey, GCMParameterSpec(128, nonce(seq)))
-            cipher.doFinal(Base64.decode(box, Base64.NO_WRAP))
+            cipher.doFinal(box)
         } catch (e: Exception) {
             throw ChannelException("A message failed to decrypt. The keys don't match or it was tampered with.")
         }
         receiveSeq++
-        return String(plaintext, Charsets.UTF_8)
+        return plaintext
     }
 
     companion object {

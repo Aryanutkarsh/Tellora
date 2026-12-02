@@ -349,6 +349,54 @@ Plain text only, up to 200,000 characters.
 - **No echo.** Each side remembers the last text that crossed and doesn't
   send it back. The Mac also ignores the pasteboard change made by its own write.
 
+## File transfer (sealed)
+
+Either side can send. One outgoing transfer at a time per side; files are
+streamed, never loaded whole.
+
+### Binary frames (file data)
+
+File data travels in **binary WebSocket frames**, encrypted with the same
+keys, and sharing the **same per-direction sequence counter** as text
+`sealed` messages:
+
+```
+frame     = seq (8 bytes, big-endian) ‖ AES-256-GCM(plaintext) as ciphertext ‖ tag
+nonce     = 0x00000000 ‖ seq (8 bytes, big-endian)
+plaintext = header length (4 bytes, big-endian) ‖ header JSON ‖ payload bytes
+header    = {"type": "file_chunk", "transferId": "…", "offset": 0}
+```
+
+Binary frames before authentication close the connection.
+
+### Messages
+
+| Type | Direction | Payload |
+|---|---|---|
+| `file_offer` | sender → receiver | `{"transferId", "name", "size", "mimeType"}` |
+| `file_accept` | receiver → sender | `{"transferId", "offset"}`: bytes already received (0 for new; more when resuming). |
+| `file_chunk` (binary) | sender → receiver | 256 KiB of data at `offset`. |
+| `file_progress` | receiver → sender | `{"transferId", "received"}`: acknowledgement, every 1 MiB and at the end. |
+| `file_complete` | sender → receiver | `{"transferId", "sha256"}`: hex SHA-256 of the whole file. |
+| `file_done` | receiver → sender | `{"transferId", "ok", "message"}`: after checking the hash and saving. |
+| `file_cancel` | either | `{"transferId", "reason"}` |
+
+- **Flow control:** the sender keeps at most 4 MiB beyond the last
+  `file_progress`.
+- **Order:** a chunk whose `offset` equals the bytes received so far is
+  appended; an earlier one is a repeat and is ignored; a later one cancels
+  the transfer.
+- **Resume:** on disconnect both sides keep their state (the receiver keeps
+  the partial file). After reconnecting the sender offers the same
+  `transferId` again and the receiver answers with its partial size.
+- **Integrity:** the receiver hashes the full file. On a mismatch it deletes
+  it and sends `file_done` with `ok: false`.
+- **Where files go:** Mac: `~/Downloads/NotifyBridge/` (sandbox entitlement
+  `files.downloads.read-write`; partial files live in the app container).
+  Phone: `Download/NotifyBridge/` through MediaStore (no storage
+  permission; partial files in the app cache). Name clashes get " (2)" etc.
+  on the Mac and MediaStore's own renaming on the phone.
+
 ## Planned message types (not implemented)
 
 These names are reserved. Their schemas will be added here as each feature
@@ -357,4 +405,3 @@ is built.
 | Phase | Types |
 |---|---|
 | Status | `device_status` |
-| Files | `file_transfer_request`, `file_transfer_progress`, `file_transfer_complete` |

@@ -33,6 +33,8 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import com.notifybridge.android.calls.CallMonitor
 import com.notifybridge.android.clipboard.ClipboardSync
 import com.notifybridge.android.clipboard.ClipboardWatcher
+import com.notifybridge.android.files.FileTransfers
+import com.notifybridge.android.files.FileTransfers.isFinished
 import android.net.Uri
 import android.provider.Settings
 import com.notifybridge.android.networking.BridgeClient
@@ -283,7 +285,71 @@ fun HomeScreen() {
         NotificationAccessCard()
         FeatureCard("CallBridge", "Control supported cellular calls")
         ClipboardCard()
-        FeatureCard("File Transfer", "Send files between devices")
+        FileTransferCard()
+    }
+}
+
+/** Send files to the Mac and see recent transfers. */
+@Composable
+fun FileTransferCard() {
+    val context = LocalContext.current
+    val transfers by FileTransfers.transfers.collectAsState()
+    val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { uris ->
+        uris.forEach { uri ->
+            // Keep read access while the transfer runs (and resumes).
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(uri, Intent.FLAG_GRANT_READ_URI_PERMISSION)
+            }
+        }
+        FileTransfers.enqueue(uris)
+    }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CardColor, RoundedCornerShape(14.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("File Transfer", color = Color.White, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Files from the Mac are saved to Download/NotifyBridge. From any app: Share → Send file to Mac.",
+            color = Muted,
+            fontSize = 12.sp
+        )
+        Button(onClick = { picker.launch(arrayOf("*/*")) }) { Text("Send files to Mac") }
+
+        transfers.take(5).forEach { t ->
+            Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+                Text(
+                    (if (t.toMac) "↑ " else "↓ ") + t.name,
+                    color = Color.White,
+                    fontSize = 13.sp,
+                    maxLines = 1
+                )
+                if (!t.status.isFinished && t.status != FileTransfers.Status.Queued) {
+                    LinearProgressIndicator(progress = { t.fraction }, modifier = Modifier.fillMaxWidth())
+                }
+                Text(transferStatus(context, t), color = Muted, fontSize = 11.sp)
+            }
+        }
+        if (transfers.any { it.status.isFinished }) {
+            TextButton(onClick = { FileTransfers.clearFinished() }) { Text("Clear finished") }
+        }
+    }
+}
+
+private fun transferStatus(context: Context, t: FileTransfers.Transfer): String {
+    val size = android.text.format.Formatter.formatShortFileSize(context, t.size)
+    val done = android.text.format.Formatter.formatShortFileSize(context, t.transferred)
+    return when (val s = t.status) {
+        FileTransfers.Status.Queued -> "$size · waiting to send"
+        FileTransfers.Status.Preparing -> "$size · preparing…"
+        FileTransfers.Status.Transferring -> "$done of $size"
+        FileTransfers.Status.Verifying -> "$size · verifying…"
+        FileTransfers.Status.Completed -> "$size · ${if (t.toMac) "sent" else "saved to Download/NotifyBridge"}"
+        FileTransfers.Status.Cancelled -> "cancelled"
+        is FileTransfers.Status.Waiting -> "$done of $size · ${s.reason}"
+        is FileTransfers.Status.Failed -> "failed: ${s.reason}"
     }
 }
 

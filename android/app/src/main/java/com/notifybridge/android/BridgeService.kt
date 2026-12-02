@@ -8,6 +8,9 @@ import android.app.PendingIntent
 import com.notifybridge.android.calls.CallMonitor
 import com.notifybridge.android.clipboard.ClipboardSendActivity
 import com.notifybridge.android.clipboard.ClipboardWatcher
+import com.notifybridge.android.files.FileTransfers
+import android.net.Uri
+import androidx.core.content.IntentCompat
 import com.notifybridge.android.networking.BridgeClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -17,6 +20,11 @@ import kotlinx.coroutines.launch
 
 /** Foreground service that keeps the phone connected to the Mac. */
 class BridgeService : Service() {
+
+    companion object {
+        const val ACTION_SEND_FILES = "com.notifybridge.android.SEND_FILES"
+        const val EXTRA_URIS = "uris"
+    }
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val channelId = "bridge"
@@ -28,6 +36,7 @@ class BridgeService : Service() {
         )
         startForeground(1, notification("Looking for your Mac"), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
 
+        FileTransfers.init(this, scope)
         BridgeClient.start(this, scope)
         CallMonitor.start(this)
         ClipboardWatcher.start(this, scope)
@@ -69,7 +78,13 @@ class BridgeService : Service() {
             .setOnlyAlertOnce(true)
             .build()
 
-    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_STICKY
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent?.action == ACTION_SEND_FILES) {
+            val uris = IntentCompat.getParcelableArrayListExtra(intent, EXTRA_URIS, Uri::class.java).orEmpty()
+            FileTransfers.enqueue(uris)
+        }
+        return START_STICKY
+    }
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onDestroy() {

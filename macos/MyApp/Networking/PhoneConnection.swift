@@ -49,19 +49,30 @@ nonisolated final class PhoneConnection: Sendable {
     /// Hands a frame to the connection right away. Frames go out in the
     /// order they're enqueued, which sealed messages depend on.
     func enqueue(_ text: String, completion: @escaping @Sendable (Error?) -> Void) {
-        let metadata = NWProtocolWebSocket.Metadata(opcode: .text)
-        let context = NWConnection.ContentContext(identifier: "text", metadata: [metadata])
-        connection.send(content: Data(text.utf8), contentContext: context, isComplete: true,
+        enqueue(Data(text.utf8), binary: false, completion: completion)
+    }
+
+    func enqueue(_ data: Data, binary: Bool, completion: @escaping @Sendable (Error?) -> Void) {
+        let metadata = NWProtocolWebSocket.Metadata(opcode: binary ? .binary : .text)
+        let context = NWConnection.ContentContext(identifier: binary ? "binary" : "text", metadata: [metadata])
+        connection.send(content: data, contentContext: context, isComplete: true,
                         completion: .contentProcessed { error in completion(error) })
     }
 
-    /// Waits for the next text frame. Throws when the connection closes or fails.
-    func receive() async throws -> String {
+    enum Frame: Sendable {
+        case text(String)
+        case binary(Data)
+    }
+
+    /// Waits for the next text or binary frame. Throws when the connection closes or fails.
+    func receive() async throws -> Frame {
         while true {
             let (data, opcode) = try await receiveFrame()
             switch opcode {
-            case .text, .binary:
-                return String(decoding: data, as: UTF8.self)
+            case .text:
+                return .text(String(decoding: data, as: UTF8.self))
+            case .binary:
+                return .binary(data)
             case .close:
                 throw PhoneConnectionError.closed
             default:

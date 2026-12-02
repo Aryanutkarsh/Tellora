@@ -10,6 +10,7 @@ import android.util.Log
 import androidx.core.content.ContextCompat
 import com.notifybridge.android.calls.CallMonitor
 import com.notifybridge.android.clipboard.ClipboardSync
+import com.notifybridge.android.files.FileTransfers
 import com.notifybridge.android.notifications.NotifyListener
 import com.notifybridge.android.pairing.PairingOffer
 import com.notifybridge.android.pairing.PairingStore
@@ -80,6 +81,28 @@ object BridgeClient {
 
     /** Sealed messages carry sequence numbers, so sends must not interleave. */
     private val sendLock = Mutex()
+
+    /** The authenticated connection, for features that send with back-pressure (files). */
+    @Volatile private var activeSession: DefaultClientWebSocketSession? = null
+    @Volatile private var activeChannel: SecureChannel? = null
+
+    class NotConnectedException : Exception("Your Mac isn't connected.")
+
+    /** Sends a sealed JSON message now, waiting until it's written. */
+    suspend fun sendJson(type: String, payload: JSONObject) {
+        val session = activeSession ?: throw NotConnectedException()
+        val channel = activeChannel ?: throw NotConnectedException()
+        session.sendSealed(channel, type, payload)
+    }
+
+    /** Sends an encrypted binary frame (file data), waiting until it's written. */
+    suspend fun sendBinary(header: ByteArray, payload: ByteArray, length: Int) {
+        val session = activeSession ?: throw NotConnectedException()
+        val channel = activeChannel ?: throw NotConnectedException()
+        sendLock.withLock {
+            session.send(Frame.Binary(true, BinaryFrame.seal(header, payload, length, channel)))
+        }
+    }
 
     /** The server said the pairing is gone or the code is unusable. */
     private class PairingRejected(val code: String, message: String) : Exception(message)
@@ -233,6 +256,7 @@ object BridgeClient {
         _state.value = State.Connecting(host, pairingMode)
         Log.i(TAG, "Connecting to ws://$host:${NetworkConfig.PORT}${NetworkConfig.SERVER_PATH} (${if (pairingMode) "pairing" else "reconnect"})")
 
+        try {
         http.webSocket(host = host, port = offer?.port ?: NetworkConfig.PORT, path = NetworkConfig.SERVER_PATH) {
             send(Protocol.encode(Protocol.Type.HELLO, Protocol.helloPayload(
                 deviceId = phoneId,
@@ -255,6 +279,13 @@ object BridgeClient {
             var macModel = ""
 
             for (frame in incoming) {
+                if (frame is Frame.Binary) {
+                    // File data; only valid after authentication.
+                    val ch = channel ?: throw SecureChannel.ChannelException("Binary frame before authentication")
+                    val (header, payload) = BinaryFrame.open(frame.data, ch)
+                    FileTransfers.handleBinary(JSONObject(String(header, Charsets.UTF_8)), payload)
+                    continue
+                }
                 if (frame !is Frame.Text) continue
                 val message = try {
                     Protocol.decode(frame.readText())
@@ -323,7 +354,10 @@ object BridgeClient {
                             for ((type, payload) in outbox) sendSealed(authed, type, payload)
                         }
 
+                        activeSession = this
+                        activeChannel = authed
                         _state.value = State.Connected(host, macName, macModel)
+                        FileTransfers.onConnected()
                         Log.i(TAG, "Connected to $macName ($macModel) at $host, encrypted")
                     }
 
@@ -343,6 +377,13 @@ object BridgeClient {
             }
             handshakeTimer.cancel()
             Log.i(TAG, "WebSocket closed: ${closeReason.await()}")
+        }
+        } finally {
+            if (activeSession != null) {
+                activeSession = null
+                activeChannel = null
+                FileTransfers.onDisconnected()
+            }
         }
         return connected
     }
@@ -384,6 +425,8 @@ object BridgeClient {
             }
 
             Protocol.Type.CLIPBOARD_ACK -> Unit
+
+            in FileTransfers.MESSAGE_TYPES -> FileTransfers.handleJson(message.type, message.payload)
 
             Protocol.Type.CALL_ACTION -> {
                 val action = message.payload.optString("action")

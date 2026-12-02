@@ -2,6 +2,7 @@ package com.notifybridge.android
 
 import android.util.Base64
 import androidx.test.ext.junit.runners.AndroidJUnit4
+import com.notifybridge.android.networking.BinaryFrame
 import com.notifybridge.android.networking.SecureChannel
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
@@ -46,6 +47,18 @@ class SecureChannelInteropTest {
     fun sealsLikeSwift() {
         val channel = SecureChannel(key, macNonce, phoneNonce)
         assertEquals("kycGaD8PQna4XF6nLNF4dAvVd9iDcwWxbAg=", channel.seal("from phone").box)
+    }
+
+    @Test
+    fun opensBinaryFrameSealedBySwift() {
+        val channel = SecureChannel(key, macNonce, phoneNonce)
+        val frame = Base64.decode(
+            "AAAAAAAAAAAkCG0FxGLfSog9DfDdzuuiieuwMlTh+tD1LmCTfY1Iv2t52fg6ZvK7Ut9iWhsf2IC0XvFoOxRTpqLwN+RWkJANU1P10l4ji3D8soM=",
+            Base64.DEFAULT
+        )
+        val (header, payload) = BinaryFrame.open(frame, channel)
+        assertEquals("{\"type\":\"file_chunk\",\"transferId\":\"t1\",\"offset\":0}", String(header, Charsets.UTF_8))
+        assertEquals(listOf(1, 2, 3, 250, 255), payload.map { it.toInt() and 0xff })
     }
 
     @Test(expected = SecureChannel.ChannelException::class)

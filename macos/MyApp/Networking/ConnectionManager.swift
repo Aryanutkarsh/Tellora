@@ -34,6 +34,7 @@ final class ConnectionManager {
     let notifications: NotificationService
     let calls: CallService
     let clipboard: ClipboardService
+    let files: FileTransferService
 
     // MARK: Timing
 
@@ -71,11 +72,14 @@ final class ConnectionManager {
     init(pairing: PairingStore,
          notifications: NotificationService = NotificationService(),
          calls: CallService = CallService(),
-         clipboard: ClipboardService = ClipboardService()) {
+         clipboard: ClipboardService = ClipboardService(),
+         files: FileTransferService = FileTransferService()) {
         self.pairing = pairing
         self.notifications = notifications
         self.calls = calls
         self.clipboard = clipboard
+        self.files = files
+        files.connection = self
         notifications.connection = self
         calls.connection = self
         clipboard.connection = self
@@ -204,6 +208,7 @@ final class ConnectionManager {
         notifications.phoneDisconnected()
         calls.phoneDisconnected()
         clipboard.phoneDisconnected()
+        files.phoneDisconnected()
     }
 
     private func runSession(_ session: Session) async {
@@ -249,6 +254,7 @@ final class ConnectionManager {
         notifications.phoneDisconnected()
         calls.phoneDisconnected()
         clipboard.phoneDisconnected()
+        files.phoneDisconnected()
         record(reason)
         log.notice("Session with \(host, privacy: .public) ended: \(reason, privacy: .public)")
         if listener != nil { state = .waitingForPhone }
@@ -256,7 +262,18 @@ final class ConnectionManager {
 
     private func receiveLoop(_ session: Session) async throws {
         while true {
-            let text = try await session.connection.receive()
+            let text: String
+            switch try await session.connection.receive() {
+            case .text(let t):
+                text = t
+            case .binary(let data):
+                lastMessageAt = .now
+                // Binary frames are only valid after authentication (file data).
+                guard let channel = session.channel else { throw ConnectionError.notAuthenticated }
+                let frame = try BinaryFrame.open(data, with: channel)
+                files.handleBinary(header: frame.header, payload: frame.payload)
+                continue
+            }
             lastMessageAt = .now
 
             let message: IncomingMessage
@@ -368,6 +385,7 @@ final class ConnectionManager {
         connectedSince = .now
         state = .connected(host: session.host)
         clipboard.phoneConnected()
+        files.phoneConnected()
         record("Connected to \(hello.deviceName) at \(session.host) (encrypted).")
         log.notice("Authenticated \(hello.deviceName, privacy: .public) (\(hello.model, privacy: .public))")
     }
@@ -383,7 +401,8 @@ final class ConnectionManager {
         case .other(let header, let raw):
             if !notifications.handle(type: header.type, raw: raw),
                !calls.handle(type: header.type, raw: raw),
-               !clipboard.handle(type: header.type, raw: raw) {
+               !clipboard.handle(type: header.type, raw: raw),
+               !files.handle(type: header.type, raw: raw) {
                 log.info("Unhandled message type \(header.type, privacy: .public)")
             }
         default:
@@ -427,6 +446,18 @@ final class ConnectionManager {
         let outer = try MessageCodec.encode(Envelope(type: .sealed, payload: try channel.seal(inner)))
         try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
             session.connection.enqueue(outer) { error in
+                if let error { cont.resume(throwing: error) } else { cont.resume() }
+            }
+        }
+    }
+
+    /// Sends an encrypted binary frame (file data) to the connected phone.
+    /// Completes when the frame has been handed to the network, which paces the sender.
+    func sendBinaryToPhone(header: Data, payload: Data) async throws {
+        guard let session = current, let channel = session.channel else { throw ConnectionError.notConnected }
+        let frame = try BinaryFrame.seal(header: header, payload: payload, with: channel)
+        try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Void, Error>) in
+            session.connection.enqueue(frame, binary: true) { error in
                 if let error { cont.resume(throwing: error) } else { cont.resume() }
             }
         }

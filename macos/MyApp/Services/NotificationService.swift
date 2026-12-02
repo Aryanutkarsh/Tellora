@@ -118,6 +118,12 @@ final class NotificationService {
         lastError = nil
     }
 
+    func showFileReceived(name: String) {
+        guard bannersEnabled else { return }
+        banners.showSimple(id: "file-\(UUID().uuidString)", title: "File received from phone",
+                           body: "\(name) · saved to Downloads › NotifyBridge")
+    }
+
     func showMissedCall(_ call: PhoneCall) {
         guard bannersEnabled else { return }
         banners.showSimple(id: "call-\(call.callId)", title: "Missed call",

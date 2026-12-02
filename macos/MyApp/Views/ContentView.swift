@@ -62,9 +62,7 @@ struct ContentView: View {
             case .clipboard:
                 ClipboardView()
             case .files:
-                PlaceholderView(title: "File Transfer",
-                                subtitle: "Send files between your Mac and phone.",
-                                icon: "folder")
+                FileTransferView()
             case .settings:
                 PlaceholderView(title: "Settings",
                                 subtitle: "Configure NotifyBridge.",
