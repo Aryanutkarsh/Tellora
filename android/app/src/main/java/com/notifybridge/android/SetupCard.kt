@@ -10,14 +10,11 @@ import android.os.PowerManager
 import android.provider.Settings
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -28,107 +25,12 @@ import com.notifybridge.android.clipboard.ClipboardWatcher
 import com.notifybridge.android.networking.BridgeClient
 import com.notifybridge.android.networking.Protocol
 import com.notifybridge.android.notifications.NotifyListener
+import com.notifybridge.android.ui.Card
+import com.notifybridge.android.ui.NB
 import kotlinx.coroutines.delay
 
-private val SetupCardColor = Color(0xFF1C1E23)
-private val SetupMuted = Color(0xFF9A9DA7)
-private val SetupGood = Color(0xFF5BD68A)
-
-/**
- * First-run checklist: everything NotifyBridge needs, each with a button.
- * Hidden once the required steps are done.
- */
-@Composable
-fun SetupCard() {
-    val context = LocalContext.current
-    var state by remember { mutableStateOf(SetupState.read(context)) }
-    // Most steps are granted in system Settings, so re-check while visible.
-    LaunchedEffect(Unit) {
-        while (true) {
-            state = SetupState.read(context)
-            delay(1_500)
-        }
-    }
-    val requestPermissions = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
-        state = SetupState.read(context)
-        BridgeClient.wakeUp()
-        BridgeClient.sendIfConnected(Protocol.Type.CALL_ACCESS, CallMonitor.accessJson())
-    }
-
-    if (state.requiredDone && state.clipboardAuto) return
-
-    Column(
-        modifier = Modifier
-            .fillMaxWidth()
-            .background(SetupCardColor, RoundedCornerShape(16.dp))
-            .padding(16.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        Text(
-            if (state.requiredDone) "Optional setup" else "Finish setting up",
-            color = Color.White, fontWeight = FontWeight.Bold, fontSize = 16.sp
-        )
-
-        SetupRow(
-            "Find your Mac on the network", "Nearby devices permission", state.localNetwork
-        ) { requestPermissions.launch(SetupState.localNetworkPermissions().toTypedArray()) }
-
-        SetupRow("Show NotifyBridge's status", "Notifications permission", state.postNotifications) {
-            if (Build.VERSION.SDK_INT >= 33) requestPermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
-        }
-
-        SetupRow("Mirror notifications on the Mac", "Notification access", state.notificationAccess) {
-            context.startActivity(NotifyListener.accessSettingsIntent(context))
-        }
-
-        SetupRow("CallBridge: see and control calls", "Phone, call log and contacts", state.calls) {
-            requestPermissions.launch(CallMonitor.permissions.toTypedArray())
-        }
-
-        SetupRow("Keep working in the background", "Allow unrestricted battery use", state.battery) {
-            context.startActivity(
-                Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
-            )
-        }
-
-        if (state.requiredDone) {
-            HorizontalDivider(color = Color(0xFF2A2D33))
-            Text("Automatic phone → Mac clipboard (advanced)", color = Color.White, fontSize = 14.sp)
-            if (!state.readLogs) {
-                Text(
-                    "Android only lets apps read the clipboard while open. To send copies automatically, " +
-                        "connect the phone to a computer with USB debugging on and run once:\n" +
-                        "adb shell pm grant ${context.packageName} android.permission.READ_LOGS\n" +
-                        "Without it, use \"Send to Mac\" when you select text.",
-                    color = SetupMuted, fontSize = 12.sp
-                )
-            } else {
-                SetupRow("Read copies in the background", "Display over other apps", state.overlay) {
-                    context.startActivity(
-                        Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun SetupRow(title: String, detail: String, done: Boolean, action: () -> Unit) {
-    Row(verticalAlignment = Alignment.CenterVertically) {
-        Text(if (done) "✓" else "○", color = if (done) SetupGood else SetupMuted, fontSize = 18.sp)
-        Spacer(Modifier.width(12.dp))
-        Column(Modifier.weight(1f)) {
-            Text(title, color = Color.White, fontSize = 14.sp)
-            Text(detail, color = SetupMuted, fontSize = 12.sp)
-        }
-        if (!done) {
-            TextButton(onClick = action) { Text("Allow") }
-        }
-    }
-}
-
-private data class SetupState(
+/** What NotifyBridge has been allowed to do. */
+data class SetupState(
     val localNetwork: Boolean,
     val postNotifications: Boolean,
     val notificationAccess: Boolean,
@@ -138,7 +40,7 @@ private data class SetupState(
     val overlay: Boolean,
 ) {
     val requiredDone get() = localNetwork && postNotifications && notificationAccess && calls && battery
-    val clipboardAuto get() = readLogs && overlay
+    val missingCount get() = listOf(localNetwork, postNotifications, notificationAccess, calls, battery).count { !it }
 
     companion object {
         fun localNetworkPermissions() =
@@ -155,6 +57,83 @@ private data class SetupState(
                 readLogs = ClipboardWatcher.canReadLogs(context),
                 overlay = ClipboardWatcher.canOpenReader(context),
             )
+        }
+    }
+}
+
+/** The setup state, re-read while visible (most steps are granted in system Settings). */
+@Composable
+fun rememberSetupState(): SetupState {
+    val context = LocalContext.current
+    var state by remember { mutableStateOf(SetupState.read(context)) }
+    LaunchedEffect(Unit) {
+        while (true) {
+            state = SetupState.read(context)
+            delay(1_500)
+        }
+    }
+    return state
+}
+
+/** Home-screen checklist. Shown only until the required steps are done. */
+@Composable
+fun SetupCard(state: SetupState) {
+    if (state.requiredDone) return
+    Card {
+        Text("Finish setting up", color = NB.Text, fontWeight = FontWeight.SemiBold, fontSize = 16.sp)
+        Text(
+            "${state.missingCount} step${if (state.missingCount == 1) "" else "s"} left so everything works.",
+            color = NB.Muted, fontSize = 13.sp
+        )
+        PermissionRows(state, onlyMissing = true)
+    }
+}
+
+/** One row per permission, with an Allow button for those not granted yet. */
+@Composable
+fun PermissionRows(state: SetupState, onlyMissing: Boolean = false) {
+    val context = LocalContext.current
+    val request = rememberLauncherForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) {
+        BridgeClient.wakeUp()
+        BridgeClient.sendIfConnected(Protocol.Type.CALL_ACCESS, CallMonitor.accessJson())
+    }
+
+    @Composable
+    fun row(title: String, detail: String, done: Boolean, action: () -> Unit) {
+        if (onlyMissing && done) return
+        PermissionRow(title, detail, done, action)
+    }
+
+    row("Find your Mac", "Nearby devices", state.localNetwork) {
+        request.launch(SetupState.localNetworkPermissions().toTypedArray())
+    }
+    row("Status notification", "Notifications", state.postNotifications) {
+        if (Build.VERSION.SDK_INT >= 33) request.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
+    }
+    row("Mirror notifications", "Notification access", state.notificationAccess) {
+        context.startActivity(NotifyListener.accessSettingsIntent(context))
+    }
+    row("See and control calls", "Phone, call log, contacts", state.calls) {
+        request.launch(CallMonitor.permissions.toTypedArray())
+    }
+    row("Run in the background", "Unrestricted battery", state.battery) {
+        context.startActivity(
+            Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+        )
+    }
+}
+
+@Composable
+fun PermissionRow(title: String, detail: String, done: Boolean, action: () -> Unit) {
+    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.fillMaxWidth()) {
+        Column(Modifier.weight(1f)) {
+            Text(title, color = NB.Text, fontSize = 15.sp)
+            Text(detail, color = NB.Muted, fontSize = 12.sp)
+        }
+        if (done) {
+            Text("✓", color = NB.Good, fontSize = 18.sp, modifier = Modifier.padding(end = 12.dp))
+        } else {
+            FilledTonalButton(onClick = action, contentPadding = PaddingValues(horizontal = 16.dp)) { Text("Allow") }
         }
     }
 }
