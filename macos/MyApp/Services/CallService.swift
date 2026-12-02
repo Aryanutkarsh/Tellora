@@ -26,9 +26,19 @@ final class CallService {
     /// An action sent and not yet answered, to show progress on the buttons.
     private(set) var pendingAction: String?
     private(set) var lastError: String?
+    /// Bumped when the call panel is clicked; the main window shows CallBridge.
+    private(set) var showCallBridgeRequest = 0
 
     @ObservationIgnored weak var connection: ConnectionManager?
-    @ObservationIgnored private lazy var panel = CallPanelController(service: self)
+    @ObservationIgnored private lazy var panel: CallPanelController = {
+        let controller = CallPanelController(service: self)
+        controller.onOpen = { [weak self] in
+            NSApp.activate()
+            NSApp.windows.first { $0.canBecomeMain }?.makeKeyAndOrderFront(nil)
+            self?.showCallBridgeRequest += 1
+        }
+        return controller
+    }()
     @ObservationIgnored private var photos: [String: NSImage] = [:]
     @ObservationIgnored var onMissedCall: ((PhoneCall) -> Void)?
     @ObservationIgnored private let log = Logger(subsystem: "com.notifybridge.mac", category: "calls")

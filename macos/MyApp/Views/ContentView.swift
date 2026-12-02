@@ -74,6 +74,7 @@ struct ContentView: View {
             }
         }
         .frame(minWidth: 850, minHeight: 580)
+        .onChange(of: connection.calls.showCallBridgeRequest) { selection = .calls }
     }
 }
 
