@@ -7,6 +7,7 @@ import android.os.IBinder
 import android.app.PendingIntent
 import com.notifybridge.android.calls.CallMonitor
 import com.notifybridge.android.clipboard.ClipboardSendActivity
+import com.notifybridge.android.clipboard.ClipboardWatcher
 import com.notifybridge.android.networking.BridgeClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -29,6 +30,7 @@ class BridgeService : Service() {
 
         BridgeClient.start(this, scope)
         CallMonitor.start(this)
+        ClipboardWatcher.start(this, scope)
 
         // Keep the ongoing notification in step with the connection.
         scope.launch {
@@ -73,6 +75,7 @@ class BridgeService : Service() {
     override fun onDestroy() {
         BridgeClient.stop()
         CallMonitor.stop()
+        ClipboardWatcher.stop(this)
         scope.cancel()
         super.onDestroy()
     }

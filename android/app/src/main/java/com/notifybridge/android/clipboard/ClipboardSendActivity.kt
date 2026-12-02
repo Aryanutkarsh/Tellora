@@ -16,7 +16,12 @@ class ClipboardSendActivity : Activity() {
 
     companion object {
         const val ACTION_SEND_CLIPBOARD = "com.notifybridge.android.SEND_CLIPBOARD"
+        /** From [ClipboardWatcher]: send if new, no toast. */
+        const val ACTION_SEND_CLIPBOARD_AUTO = "com.notifybridge.android.SEND_CLIPBOARD_AUTO"
     }
+
+    private val readsClipboard get() =
+        intent?.action == ACTION_SEND_CLIPBOARD || intent?.action == ACTION_SEND_CLIPBOARD_AUTO
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -25,16 +30,21 @@ class ClipboardSendActivity : Activity() {
             Intent.ACTION_SEND -> intent.getCharSequenceExtra(Intent.EXTRA_TEXT)?.toString()
             else -> null
         }
-        if (intent?.action != ACTION_SEND_CLIPBOARD) {
+        if (!readsClipboard) {
             finishWith(if (text != null) ClipboardSync.send(text) else "Nothing to send.")
         }
-        // ACTION_SEND_CLIPBOARD continues in onWindowFocusChanged.
+        // Clipboard reads continue in onWindowFocusChanged.
     }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus && intent?.action == ACTION_SEND_CLIPBOARD && !isFinishing) {
-            val text = ClipboardSync.readClipboard(this)
+        if (!hasFocus || !readsClipboard || isFinishing) return
+        val text = ClipboardSync.readClipboard(this)
+        if (intent?.action == ACTION_SEND_CLIPBOARD_AUTO) {
+            if (text != null) ClipboardSync.send(text, onlyIfNew = true)
+            finish()
+            overridePendingTransition(0, 0)
+        } else {
             finishWith(if (text != null) ClipboardSync.send(text) else "The clipboard is empty.")
         }
     }

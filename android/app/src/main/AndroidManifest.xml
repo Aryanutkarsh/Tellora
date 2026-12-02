@@ -17,6 +17,12 @@
     <uses-permission android:name="android.permission.ANSWER_PHONE_CALLS" />
     <uses-permission android:name="android.permission.READ_CONTACTS" />
 
+    <!-- Automatic phone → Mac clipboard (see ClipboardWatcher).
+         READ_LOGS is granted once over adb; overlays let the reader open from the background. -->
+    <uses-permission android:name="android.permission.READ_LOGS"
+        tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+
     <!-- Lets the notification listener read other apps' names and icons. -->
     <queries>
         <intent>

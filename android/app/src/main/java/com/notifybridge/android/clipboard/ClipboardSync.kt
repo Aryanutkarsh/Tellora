@@ -32,6 +32,7 @@ object ClipboardSync {
     fun applyFromMac(context: Context, text: String): String? {
         if (text.length > MAX_CHARS) return "Text is too long to sync."
         lastSynced = text
+        ClipboardWatcher.lastOwnWrite = System.currentTimeMillis()
         val clipboard = context.getSystemService(ClipboardManager::class.java)
         Handler(Looper.getMainLooper()).post {
             clipboard.setPrimaryClip(ClipData.newPlainText("From Mac", text))

@@ -32,6 +32,9 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import androidx.activity.compose.rememberLauncherForActivityResult
 import com.notifybridge.android.calls.CallMonitor
 import com.notifybridge.android.clipboard.ClipboardSync
+import com.notifybridge.android.clipboard.ClipboardWatcher
+import android.net.Uri
+import android.provider.Settings
 import com.notifybridge.android.networking.BridgeClient
 import com.notifybridge.android.networking.Protocol
 import com.notifybridge.android.notifications.NotifyListener
@@ -295,13 +298,38 @@ fun ClipboardCard() {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        var canReadLogs by remember { mutableStateOf(ClipboardWatcher.canReadLogs(context)) }
+        var canOverlay by remember { mutableStateOf(ClipboardWatcher.canOpenReader(context)) }
+        LaunchedEffect(Unit) {
+            while (true) {
+                canReadLogs = ClipboardWatcher.canReadLogs(context)
+                canOverlay = ClipboardWatcher.canOpenReader(context)
+                delay(2_000)
+            }
+        }
+
         Text("Clipboard", color = Color.White, fontWeight = FontWeight.SemiBold)
         Text(
-            "Text copied on the Mac arrives here automatically. To send from the phone, " +
-                "select text and tap Send to Mac, or use the button in NotifyBridge's notification.",
+            when {
+                canReadLogs && canOverlay ->
+                    "Automatic both ways: copy on either device, paste on the other."
+                canReadLogs ->
+                    "Turn on Display over other apps to send phone copies to the Mac automatically."
+                else ->
+                    "Mac copies arrive here automatically. To send from the phone, select text and tap " +
+                        "Send to Mac, or use the button below. (Automatic sending needs a one-time setup " +
+                        "from the Mac over USB.)"
+            },
             color = Muted,
             fontSize = 12.sp
         )
+        if (canReadLogs && !canOverlay) {
+            Button(onClick = {
+                context.startActivity(
+                    Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:${context.packageName}"))
+                )
+            }) { Text("Allow display over other apps") }
+        }
         Button(onClick = {
             val text = ClipboardSync.readClipboard(context)
             val message = if (text != null) ClipboardSync.send(text) else "The clipboard is empty."
