@@ -85,6 +85,12 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** Leaving the app is the moment to check the clipboard watcher can see copies. */
+    override fun onStop() {
+        super.onStop()
+        ClipboardWatcher.probe(this)
+    }
+
     /** While the app is open it may read the clipboard: send anything new to the Mac. */
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -366,6 +372,7 @@ fun ClipboardCard() {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        val logAccess by ClipboardWatcher.logAccess.collectAsState()
         var canReadLogs by remember { mutableStateOf(ClipboardWatcher.canReadLogs(context)) }
         var canOverlay by remember { mutableStateOf(ClipboardWatcher.canOpenReader(context)) }
         LaunchedEffect(Unit) {
@@ -379,6 +386,9 @@ fun ClipboardCard() {
         Text("Clipboard", color = Color.White, fontWeight = FontWeight.SemiBold)
         Text(
             when {
+                canReadLogs && canOverlay && logAccess == false ->
+                    "Automatic phone → Mac copying is paused: Android didn't allow NotifyBridge to read device logs. " +
+                        "Tap below, then choose Allow."
                 canReadLogs && canOverlay ->
                     "Automatic both ways: copy on either device, paste on the other."
                 canReadLogs ->
@@ -391,6 +401,9 @@ fun ClipboardCard() {
             color = Muted,
             fontSize = 12.sp
         )
+        if (canReadLogs && canOverlay && logAccess == false) {
+            Button(onClick = { ClipboardWatcher.restart(context) }) { Text("Allow log access") }
+        }
         if (canReadLogs && !canOverlay) {
             Button(onClick = {
                 context.startActivity(

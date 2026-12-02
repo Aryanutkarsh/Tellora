@@ -14,6 +14,10 @@ import com.notifybridge.android.networking.BridgeClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 
 /**
@@ -33,7 +37,17 @@ object ClipboardWatcher {
     private const val TAG = "NotifyBridge"
 
     private var job: Job? = null
+    private var probeJob: Job? = null
+    private var scope: CoroutineScope? = null
     private var process: Process? = null
+
+    /**
+     * Whether the log reader can actually see the system's clipboard lines.
+     * Android 13+ asks "Allow access to all device logs?" each time the reader
+     * starts; without approval it only sees our own lines. null = not checked yet.
+     */
+    private val _logAccess = MutableStateFlow<Boolean?>(null)
+    val logAccess: StateFlow<Boolean?> = _logAccess.asStateFlow()
     private var listener: ClipboardManager.OnPrimaryClipChangedListener? = null
     @Volatile private var lastTrigger = 0L
 
@@ -49,7 +63,9 @@ object ClipboardWatcher {
 
     fun start(context: Context, scope: CoroutineScope) {
         val app = context.applicationContext
+        this.scope = scope
         if (isRunning) return
+        _logAccess.value = null
         if (!canReadLogs(app)) {
             Log.i(TAG, "Clipboard watcher off: READ_LOGS not granted")
             return
@@ -71,6 +87,11 @@ object ClipboardWatcher {
                 process = p
                 Log.i(TAG, "Clipboard watcher started")
                 p.inputStream.bufferedReader().forEachLine { line ->
+                    // Any ClipboardService line proves the system lets us read its logs.
+                    if (_logAccess.value != true && line.contains("ClipboardService")) {
+                        _logAccess.value = true
+                        Log.i(TAG, "Clipboard watcher: log access confirmed")
+                    }
                     if (line.contains(app.packageName)) onClipboardChanged(app)
                 }
             } catch (e: Exception) {
@@ -79,7 +100,36 @@ object ClipboardWatcher {
         }
     }
 
+    /**
+     * Checks that the reader works: a background clipboard read is denied by
+     * the system, which logs a line we should see. Call when NotifyBridge is
+     * not in front (a focused app's read is allowed and logs nothing).
+     */
+    fun probe(context: Context) {
+        val s = scope ?: return
+        if (!isRunning || _logAccess.value == true) return
+        val app = context.applicationContext
+        probeJob?.cancel()
+        probeJob = s.launch(Dispatchers.IO) {
+            delay(1_000)
+            runCatching { app.getSystemService(ClipboardManager::class.java).primaryClip }
+            delay(2_500)
+            if (_logAccess.value != true) {
+                _logAccess.value = false
+                Log.w(TAG, "Clipboard watcher: no log access (device-logs prompt not allowed)")
+            }
+        }
+    }
+
+    /** Restarts the log reader so Android asks for log access again. Call while the app is on screen. */
+    fun restart(context: Context) {
+        val s = scope ?: return
+        stop(context)
+        start(context, s)
+    }
+
     fun stop(context: Context) {
+        probeJob?.cancel()
         process?.destroy()
         process = null
         job?.cancel()

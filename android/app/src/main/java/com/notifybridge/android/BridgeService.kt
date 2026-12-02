@@ -41,6 +41,7 @@ class BridgeService : Service() {
         BridgeClient.start(this, scope)
         CallMonitor.start(this)
         ClipboardWatcher.start(this, scope)
+        ClipboardWatcher.probe(this)
         DeviceStatus.start(this)
 
         // Keep the ongoing notification in step with the connection.
