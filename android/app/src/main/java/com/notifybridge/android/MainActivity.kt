@@ -31,6 +31,7 @@ import com.google.mlkit.vision.codescanner.GmsBarcodeScannerOptions
 import com.google.mlkit.vision.codescanner.GmsBarcodeScanning
 import androidx.activity.compose.rememberLauncherForActivityResult
 import com.notifybridge.android.calls.CallMonitor
+import com.notifybridge.android.clipboard.ClipboardSync
 import com.notifybridge.android.networking.BridgeClient
 import com.notifybridge.android.networking.Protocol
 import com.notifybridge.android.notifications.NotifyListener
@@ -77,6 +78,15 @@ class MainActivity : ComponentActivity() {
                 NotifyBridgeApp()
             }
         }
+    }
+
+    /** While the app is open it may read the clipboard: send anything new to the Mac. */
+    override fun onWindowFocusChanged(hasFocus: Boolean) {
+        super.onWindowFocusChanged(hasFocus)
+        if (!hasFocus) return
+        val text = ClipboardSync.readClipboard(this) ?: return
+        val result = ClipboardSync.send(text, onlyIfNew = true)
+        if (result == "Sent to Mac") Toast.makeText(this, "Clipboard sent to Mac", Toast.LENGTH_SHORT).show()
     }
 
     private fun startBridge() {
@@ -269,8 +279,36 @@ fun HomeScreen() {
 
         NotificationAccessCard()
         FeatureCard("CallBridge", "Control supported cellular calls")
-        FeatureCard("Clipboard", "Share copied content")
+        ClipboardCard()
         FeatureCard("File Transfer", "Send files between devices")
+    }
+}
+
+/** How clipboard sync works, with a button to send the phone's clipboard now. */
+@Composable
+fun ClipboardCard() {
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .background(CardColor, RoundedCornerShape(14.dp))
+            .padding(16.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        Text("Clipboard", color = Color.White, fontWeight = FontWeight.SemiBold)
+        Text(
+            "Text copied on the Mac arrives here automatically. To send from the phone, " +
+                "select text and tap Send to Mac, or use the button in NotifyBridge's notification.",
+            color = Muted,
+            fontSize = 12.sp
+        )
+        Button(onClick = {
+            val text = ClipboardSync.readClipboard(context)
+            val message = if (text != null) ClipboardSync.send(text) else "The clipboard is empty."
+            Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
+        }) {
+            Text("Send clipboard to Mac")
+        }
     }
 }
 

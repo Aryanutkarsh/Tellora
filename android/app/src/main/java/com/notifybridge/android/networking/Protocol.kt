@@ -36,6 +36,10 @@ object Protocol {
         const val CALL_STATE = "call_state"
         const val CALL_ACTION = "call_action"
         const val CALL_ACTION_RESULT = "call_action_result"
+
+        // Clipboard
+        const val CLIPBOARD_UPDATE = "clipboard_update"
+        const val CLIPBOARD_ACK = "clipboard_ack"
     }
 
     object ErrorCode {

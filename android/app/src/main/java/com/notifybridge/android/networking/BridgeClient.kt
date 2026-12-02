@@ -9,6 +9,7 @@ import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.notifybridge.android.calls.CallMonitor
+import com.notifybridge.android.clipboard.ClipboardSync
 import com.notifybridge.android.notifications.NotifyListener
 import com.notifybridge.android.pairing.PairingOffer
 import com.notifybridge.android.pairing.PairingStore
@@ -273,7 +274,7 @@ object BridgeClient {
                         throw SecureChannel.ChannelException("Unencrypted message after authentication")
                     }
                     val inner = Protocol.decode(active.open(message.payload.getLong("seq"), message.payload.getString("box")))
-                    handleAuthenticated(inner, active)
+                    handleAuthenticated(context, inner, active)
                     continue
                 }
 
@@ -346,7 +347,11 @@ object BridgeClient {
         return connected
     }
 
-    private suspend fun DefaultClientWebSocketSession.handleAuthenticated(message: Protocol.Envelope, channel: SecureChannel) {
+    private suspend fun DefaultClientWebSocketSession.handleAuthenticated(
+        context: Context,
+        message: Protocol.Envelope,
+        channel: SecureChannel,
+    ) {
         when (message.type) {
             Protocol.Type.PING -> sendSealed(channel, Protocol.Type.PONG, re = message.id)
             Protocol.Type.PONG -> Unit
@@ -371,6 +376,14 @@ object BridgeClient {
                     .put("key", key).put("actionIndex", index).put("ok", error == null)
                     .put("message", error ?: JSONObject.NULL), re = message.id)
             }
+
+            Protocol.Type.CLIPBOARD_UPDATE -> {
+                val error = ClipboardSync.applyFromMac(context, message.payload.optString("text"))
+                sendSealed(channel, Protocol.Type.CLIPBOARD_ACK, JSONObject()
+                    .put("ok", error == null).put("message", error ?: JSONObject.NULL), re = message.id)
+            }
+
+            Protocol.Type.CLIPBOARD_ACK -> Unit
 
             Protocol.Type.CALL_ACTION -> {
                 val action = message.payload.optString("action")

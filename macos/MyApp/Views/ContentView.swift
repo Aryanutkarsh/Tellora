@@ -60,9 +60,7 @@ struct ContentView: View {
             case .devices:
                 DevicesView()
             case .clipboard:
-                PlaceholderView(title: "Clipboard",
-                                subtitle: "Share clipboard text between your Mac and phone.",
-                                icon: "doc.on.clipboard")
+                ClipboardView()
             case .files:
                 PlaceholderView(title: "File Transfer",
                                 subtitle: "Send files between your Mac and phone.",

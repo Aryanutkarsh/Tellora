@@ -4,7 +4,9 @@ import android.app.*
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.app.PendingIntent
 import com.notifybridge.android.calls.CallMonitor
+import com.notifybridge.android.clipboard.ClipboardSendActivity
 import com.notifybridge.android.networking.BridgeClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -50,6 +52,18 @@ class BridgeService : Service() {
             .setContentText(text)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
             .setOngoing(true)
+            .addAction(
+                Notification.Action.Builder(
+                    null, "Send clipboard to Mac",
+                    PendingIntent.getActivity(
+                        this, 1,
+                        Intent(this, ClipboardSendActivity::class.java)
+                            .setAction(ClipboardSendActivity.ACTION_SEND_CLIPBOARD)
+                            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+                    )
+                ).build()
+            )
             .setOnlyAlertOnce(true)
             .build()
 

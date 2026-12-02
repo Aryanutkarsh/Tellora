@@ -33,6 +33,7 @@ final class ConnectionManager {
     let pairing: PairingStore
     let notifications: NotificationService
     let calls: CallService
+    let clipboard: ClipboardService
 
     // MARK: Timing
 
@@ -69,12 +70,15 @@ final class ConnectionManager {
 
     init(pairing: PairingStore,
          notifications: NotificationService = NotificationService(),
-         calls: CallService = CallService()) {
+         calls: CallService = CallService(),
+         clipboard: ClipboardService = ClipboardService()) {
         self.pairing = pairing
         self.notifications = notifications
         self.calls = calls
+        self.clipboard = clipboard
         notifications.connection = self
         calls.connection = self
+        clipboard.connection = self
         calls.onMissedCall = { [weak notifications] call in notifications?.showMissedCall(call) }
     }
 
@@ -199,6 +203,7 @@ final class ConnectionManager {
         connectedSince = nil
         notifications.phoneDisconnected()
         calls.phoneDisconnected()
+        clipboard.phoneDisconnected()
     }
 
     private func runSession(_ session: Session) async {
@@ -243,6 +248,7 @@ final class ConnectionManager {
         connectedSince = nil
         notifications.phoneDisconnected()
         calls.phoneDisconnected()
+        clipboard.phoneDisconnected()
         record(reason)
         log.notice("Session with \(host, privacy: .public) ended: \(reason, privacy: .public)")
         if listener != nil { state = .waitingForPhone }
@@ -361,6 +367,7 @@ final class ConnectionManager {
         phone = hello
         connectedSince = .now
         state = .connected(host: session.host)
+        clipboard.phoneConnected()
         record("Connected to \(hello.deviceName) at \(session.host) (encrypted).")
         log.notice("Authenticated \(hello.deviceName, privacy: .public) (\(hello.model, privacy: .public))")
     }
@@ -375,7 +382,8 @@ final class ConnectionManager {
             record("Phone reported an error: \(error.message) (\(error.code)).")
         case .other(let header, let raw):
             if !notifications.handle(type: header.type, raw: raw),
-               !calls.handle(type: header.type, raw: raw) {
+               !calls.handle(type: header.type, raw: raw),
+               !clipboard.handle(type: header.type, raw: raw) {
                 log.info("Unhandled message type \(header.type, privacy: .public)")
             }
         default:
