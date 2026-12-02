@@ -236,7 +236,9 @@ notification except ongoing, foreground-service, group-summary and its own.
   "actions": [
     {"index": 0, "title": "Reply", "reply": true},
     {"index": 1, "title": "Mark as read", "reply": false}
-  ]
+  ],
+  "alert": true,
+  "latestMessage": "Are we still on for 7?"
 }
 ```
 
@@ -247,6 +249,8 @@ notification except ongoing, foreground-service, group-summary and its own.
 | `clearable` | False for notifications that can't be swiped away. |
 | `actions[].index` | Index into the Android notification's actions; send it back in `notification_action`. |
 | `actions[].reply` | The action takes free-form text. |
+| `alert` | This post would alert on the phone: not "alert once", channel importance ≥ default. The Mac shows a banner when content is new or changed and `alert` isn't false. |
+| `latestMessage` | Chats only: the newest message line (banner text); otherwise null. |
 
 ### Messages
 

@@ -2,6 +2,7 @@ package com.notifybridge.android.notifications
 
 import android.app.ActivityOptions
 import android.app.Notification
+import android.app.NotificationManager
 import android.app.RemoteInput
 import android.content.ComponentName
 import android.content.Context
@@ -126,8 +127,8 @@ class NotifyListener : NotificationListenerService() {
         Log.i(TAG, "Notification listener disconnected")
     }
 
-    override fun onNotificationPosted(sbn: StatusBarNotification) {
-        val json = toJson(sbn) ?: return
+    override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
+        val json = toJson(sbn, rankingMap) ?: return
         BridgeClient.sendIfConnected(Protocol.Type.NOTIFICATION_POSTED, JSONObject().put("notification", json))
     }
 
@@ -148,13 +149,14 @@ class NotifyListener : NotificationListenerService() {
         return true
     }
 
-    fun toJson(sbn: StatusBarNotification): JSONObject? {
+    fun toJson(sbn: StatusBarNotification, rankingMap: RankingMap? = null): JSONObject? {
         if (!shouldForward(sbn)) return null
         val n = sbn.notification
         val extras = n.extras
         val title = (extras.getCharSequence(Notification.EXTRA_TITLE_BIG)
             ?: extras.getCharSequence(Notification.EXTRA_TITLE))?.toString()?.trim()
-        val text = (messagingText(n)
+        val messages = messagingLines(n)
+        val text = (messages?.joinToString("\n")
             ?: (extras.getCharSequence(Notification.EXTRA_BIG_TEXT)
                 ?: extras.getCharSequence(Notification.EXTRA_TEXT))?.toString())?.trim()
         if (title.isNullOrEmpty() && text.isNullOrEmpty()) return null
@@ -182,14 +184,37 @@ class NotifyListener : NotificationListenerService() {
             .put("clearable", sbn.isClearable)
             .put("icon", appIcon(sbn) ?: JSONObject.NULL)
             .put("actions", actions)
+            .put("alert", wouldAlert(sbn, rankingMap) && !newestMessageIsMine(n))
+            .put("latestMessage", messages?.lastOrNull() ?: JSONObject.NULL)
+    }
+
+    /**
+     * Whether this post makes the phone itself alert: not a quiet channel,
+     * and not an update the app marked "alert once" (e.g. progress).
+     */
+    private fun wouldAlert(sbn: StatusBarNotification, rankingMap: RankingMap?): Boolean {
+        if (sbn.notification.flags and Notification.FLAG_ONLY_ALERT_ONCE != 0) return false
+        val map = rankingMap ?: try { currentRanking } catch (e: Exception) { null } ?: return true
+        val ranking = Ranking()
+        if (!map.getRanking(sbn.key, ranking)) return true
+        return ranking.importance >= NotificationManager.IMPORTANCE_DEFAULT
+    }
+
+    /** True when the chat's newest message was sent by this phone's user (e.g. a reply from the Mac). */
+    private fun newestMessageIsMine(n: Notification): Boolean {
+        val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n) ?: return false
+        val last = style.messages.lastOrNull() ?: return false
+        val sender = last.person ?: return true   // no sender = the user
+        val me = style.user
+        return (me.key != null && sender.key == me.key) || (me.key == null && sender.name == me.name)
     }
 
     /** For chat notifications: the last few messages, with senders in group chats. */
-    private fun messagingText(n: Notification): String? {
+    private fun messagingLines(n: Notification): List<String>? {
         val style = NotificationCompat.MessagingStyle.extractMessagingStyleFromNotification(n) ?: return null
         val messages = style.messages.takeLast(5)
         if (messages.isEmpty()) return null
-        return messages.joinToString("\n") { m ->
+        return messages.map { m ->
             val sender = m.person?.name
             if (style.isGroupConversation && sender != null) "$sender: ${m.text}" else m.text.toString()
         }

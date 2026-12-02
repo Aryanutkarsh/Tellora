@@ -51,12 +51,17 @@ final class NotificationService {
 
             case NotificationMessage.posted:
                 let n = try MessageCodec.payload(NotificationPostedPayload.self, from: raw).notification
-                let isNew = !items.contains { $0.key == n.key }
+                let previous = items.first { $0.key == n.key }
                 items.removeAll { $0.key == n.key }
                 items.insert(n, at: 0)
                 accessGranted = true
-                if isNew, bannersEnabled { banners.show(n, icon: icon(for: n)) }
-                log.info("Posted \(n.appName, privacy: .public): \(isNew ? "new" : "updated")")
+                // Banner like the phone alerts: new notifications, and updates
+                // with new content (chat apps add messages to one notification),
+                // unless the phone itself stays quiet for it.
+                let contentChanged = previous == nil || previous?.text != n.text || previous?.title != n.title
+                let showBanner = bannersEnabled && contentChanged && n.alert != false
+                if showBanner { banners.show(n, icon: icon(for: n)) }
+                log.info("Posted \(n.appName, privacy: .public): \(previous == nil ? "new" : "updated"), banner: \(showBanner)")
 
             case NotificationMessage.removed:
                 let key = try MessageCodec.payload(NotificationKeyPayload.self, from: raw).key

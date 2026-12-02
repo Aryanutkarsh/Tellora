@@ -49,7 +49,9 @@ final class MacNotifier: NSObject, UNUserNotificationCenterDelegate {
         let content = UNMutableNotificationContent()
         content.title = notification.title.isEmpty ? notification.appName : notification.title
         content.subtitle = notification.title.isEmpty ? "" : notification.appName
-        content.body = notification.text
+        // Chats: just the newest message. The same identifier replaces the
+        // previous banner for this notification instead of stacking.
+        content.body = notification.latestMessage ?? notification.text
         content.sound = .default
         content.threadIdentifier = notification.packageName
         content.categoryIdentifier = notification.replyAction != nil ? Category.replyable : Category.plain

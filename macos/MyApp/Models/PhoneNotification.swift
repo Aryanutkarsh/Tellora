@@ -24,6 +24,10 @@ nonisolated struct PhoneNotification: Codable, Sendable, Identifiable, Equatable
     /// The app's icon: a base64 PNG, or nil.
     let icon: String?
     let actions: [Action]
+    /// Whether this post alerts on the phone (nil from older phones: treat as true).
+    let alert: Bool?
+    /// For chats: the newest message, used as the banner text.
+    let latestMessage: String?
 
     var id: String { key }
     var date: Date { Date(timeIntervalSince1970: TimeInterval(postedAt) / 1000) }
