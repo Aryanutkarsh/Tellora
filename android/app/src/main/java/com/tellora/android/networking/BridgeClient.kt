@@ -239,6 +239,9 @@ object BridgeClient {
         }
     }
 
+    /** True while an authenticated connection is up. */
+    val isConnected: Boolean get() = _state.value is State.Connected
+
     /**
      * Queues a message for the Mac if connected; otherwise drops it (the
      * Mac gets a full snapshot when the phone reconnects).

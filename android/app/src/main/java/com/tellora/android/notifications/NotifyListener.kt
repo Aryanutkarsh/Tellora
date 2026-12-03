@@ -25,11 +25,16 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executors
 
 /**
  * Reads the phone's notifications and forwards them to the Mac, and carries
  * out the Mac's dismiss / action / reply requests. Needs "Notification
  * access" (Settings → Notifications → Device & app notifications).
+ *
+ * All conversion work (reading extras, drawing and encoding icons) runs on one
+ * background thread, never the main thread, and in the order Android
+ * delivered the events, so a removal can't overtake the post it removes.
  */
 class NotifyListener : NotificationListenerService() {
 
@@ -43,6 +48,16 @@ class NotifyListener : NotificationListenerService() {
 
         private val appNames = ConcurrentHashMap<String, String>()
         private val appIcons = ConcurrentHashMap<String, String>()
+
+        /**
+         * Apps whose icon the computer already got on this connection. The Mac
+         * and PC keep one icon per app, so later notifications leave it out
+         * (saves ~5–15 KB each). Reset by [snapshot], which starts every connection.
+         */
+        private val iconSent: MutableSet<String> = ConcurrentHashMap.newKeySet()
+
+        /** One thread, so events keep their order. */
+        private val worker = Executors.newSingleThreadExecutor { r -> Thread(r, "Tellora-notifications") }
 
         fun isEnabled(context: Context): Boolean =
             NotificationManagerCompat.getEnabledListenerPackages(context).contains(context.packageName)
@@ -58,8 +73,9 @@ class NotifyListener : NotificationListenerService() {
                 Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS)
             }
 
-        /** Payload for `notification_list`: every current notification. */
+        /** Payload for `notification_list`: every current notification. Called off the main thread. */
         fun snapshot(context: Context): JSONObject {
+            iconSent.clear()   // a new connection: send each app's icon once more
             val listener = instance
             val list = JSONArray()
             if (listener != null) {
@@ -119,7 +135,7 @@ class NotifyListener : NotificationListenerService() {
     override fun onListenerConnected() {
         instance = this
         Log.i(TAG, "Notification listener connected")
-        BridgeClient.sendIfConnected(Protocol.Type.NOTIFICATION_LIST, snapshot(this))
+        worker.execute { BridgeClient.sendIfConnected(Protocol.Type.NOTIFICATION_LIST, snapshot(this)) }
     }
 
     override fun onListenerDisconnected() {
@@ -128,13 +144,19 @@ class NotifyListener : NotificationListenerService() {
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
-        val json = toJson(sbn, rankingMap) ?: return
-        BridgeClient.sendIfConnected(Protocol.Type.NOTIFICATION_POSTED, JSONObject().put("notification", json))
+        if (!BridgeClient.isConnected) return   // nothing would be sent; the next connection gets a snapshot
+        worker.execute {
+            val json = toJson(sbn, rankingMap, iconOncePerConnection = true) ?: return@execute
+            BridgeClient.sendIfConnected(Protocol.Type.NOTIFICATION_POSTED, JSONObject().put("notification", json))
+        }
     }
 
     override fun onNotificationRemoved(sbn: StatusBarNotification) {
-        if (sbn.packageName == packageName) return
-        BridgeClient.sendIfConnected(Protocol.Type.NOTIFICATION_REMOVED, JSONObject().put("key", sbn.key))
+        if (sbn.packageName == packageName || !BridgeClient.isConnected) return
+        val key = sbn.key
+        worker.execute {
+            BridgeClient.sendIfConnected(Protocol.Type.NOTIFICATION_REMOVED, JSONObject().put("key", key))
+        }
     }
 
     // MARK: Conversion
@@ -149,7 +171,12 @@ class NotifyListener : NotificationListenerService() {
         return true
     }
 
-    fun toJson(sbn: StatusBarNotification, rankingMap: RankingMap? = null): JSONObject? {
+    /**
+     * The notification as protocol JSON, or null if it stays on the phone.
+     * With [iconOncePerConnection], the app icon is left out (null) when the
+     * computer already has it for this connection.
+     */
+    fun toJson(sbn: StatusBarNotification, rankingMap: RankingMap? = null, iconOncePerConnection: Boolean = false): JSONObject? {
         if (!shouldForward(sbn)) return null
         val n = sbn.notification
         val extras = n.extras
@@ -182,7 +209,7 @@ class NotifyListener : NotificationListenerService() {
             .put("text", text ?: "")
             .put("postedAt", sbn.postTime)
             .put("clearable", sbn.isClearable)
-            .put("icon", appIcon(sbn) ?: JSONObject.NULL)
+            .put("icon", iconFor(sbn, iconOncePerConnection) ?: JSONObject.NULL)
             .put("actions", actions)
             .put("alert", wouldAlert(sbn, rankingMap) && !newestMessageIsMine(n))
             .put("latestMessage", messages?.lastOrNull() ?: JSONObject.NULL)
@@ -226,6 +253,13 @@ class NotifyListener : NotificationListenerService() {
         } catch (e: Exception) {
             pkg
         }
+    }
+
+    private fun iconFor(sbn: StatusBarNotification, oncePerConnection: Boolean): String? {
+        if (oncePerConnection && sbn.packageName in iconSent) return null
+        val icon = appIcon(sbn) ?: return null
+        iconSent += sbn.packageName
+        return icon
     }
 
     /** The app's launcher icon as a 96 px PNG, base64. Cached per app. */

@@ -13,8 +13,8 @@ android {
         applicationId = "com.tellora.android"
         minSdk = 29
         targetSdk = 37
-        versionCode = 13
-        versionName = "2.0.1"
+        versionCode = 14
+        versionName = "2.0.2"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -37,10 +37,13 @@ android {
 
     buildTypes {
         release {
-            // No code shrinking: release builds can't be tested on the dev
-            // phone without wiping its pairing, so avoid optimizer surprises.
+            // R8 shrinks and optimizes the release build (smaller, faster app).
+            // Keep rules for reflection-based code are in proguard-rules.pro.
             optimization {
-                enable = false
+                enable = true
+                keepRules {
+                    files.add(file("proguard-rules.pro"))
+                }
             }
             if (providers.gradleProperty("TELLORA_KEYSTORE").isPresent) {
                 signingConfig = signingConfigs.getByName("release")

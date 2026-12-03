@@ -227,7 +227,9 @@ class NotificationService(
     private fun showNotificationBanner(n: PhoneNotification) {
         // Chats: just the newest message.
         val title = if (n.title.isEmpty()) n.appName else "${n.title} · ${n.appName}"
-        banners.show(Banner(n.key, title, n.latestMessage ?: n.text, n.icon))
+        // Phones send an app's icon once per connection; later posts use the saved one.
+        val icon = n.icon ?: icons[n.packageName]?.let { Base64.getEncoder().encodeToString(it) }
+        banners.show(Banner(n.key, title, n.latestMessage ?: n.text, icon))
     }
 
     private fun send(type: String, payload: JsonObject) {
