@@ -30,17 +30,23 @@ object MacLocator {
     suspend fun find(lastKnownHost: String?): String? = withContext(Dispatchers.IO) {
         if (lastKnownHost != null && isPortOpen(lastKnownHost, 1500)) return@withContext lastKnownHost
 
-        val hosts = candidateHosts().filter { it != lastKnownHost }
-        Log.i(TAG, "Scanning ${hosts.size} addresses for the Mac")
-        if (hosts.isEmpty()) return@withContext null
+        val (nearby, wider) = candidateHosts()
+        // Gently first: too many probes at once flood the Wi-Fi with ARP
+        // requests and the Mac's answer gets lost.
+        scan(nearby.filter { it != lastKnownHost }, parallel = 48, timeoutMs = 700)
+            ?: scan(wider.filter { it != lastKnownHost }, parallel = 64, timeoutMs = 700)
+    }
 
-        val permits = Semaphore(if (hosts.size > 600) 128 else 48)
-        coroutineScope {
+    private suspend fun scan(hosts: List<String>, parallel: Int, timeoutMs: Int): String? {
+        if (hosts.isEmpty()) return null
+        Log.i(TAG, "Scanning ${hosts.size} addresses for the Mac")
+        val permits = Semaphore(parallel)
+        return coroutineScope {
             val found = CompletableDeferred<String?>()
             val probes = hosts.map { host ->
                 launch {
                     permits.withPermit {
-                        if (!found.isCompleted && isPortOpen(host, 700)) found.complete(host)
+                        if (!found.isCompleted && isPortOpen(host, timeoutMs)) found.complete(host)
                     }
                 }
             }
@@ -60,7 +66,7 @@ object MacLocator {
      * come first: the hotspot, then the phone's own /24 on each network, then
      * the rest of larger networks (routers often use /21–/23), up to /21.
      */
-    private fun candidateHosts(): List<String> {
+    private fun candidateHosts(): Pair<List<String>, List<String>> {
         val skipPrefixes = listOf("rmnet", "ccmni", "dummy", "tun", "lo", "p2p")
         val nearby = mutableListOf<String>()
         val wider = mutableListOf<String>()
@@ -90,7 +96,8 @@ object MacLocator {
                 }
             }
         }
-        return (nearby + wider).distinct()
+        val first = nearby.distinct()
+        return first to (wider.distinct() - first.toSet())
     }
 
     /** Host addresses of the /[prefix] network containing [own]. */
