@@ -188,6 +188,7 @@ private fun ConnectionCard(bridge: BridgeClient.State, paired: PairedMac?) {
         is BridgeClient.State.Connected -> "Connected" to NB.Good
         is BridgeClient.State.Connecting -> (if (bridge.pairing) "Pairing…" else "Connecting…") to NB.Warn
         BridgeClient.State.Searching -> "Looking for your Mac…" to NB.Warn
+        is BridgeClient.State.Reconnecting -> "Reconnecting…" to NB.Warn
         is BridgeClient.State.Waiting -> "Not connected" to NB.Bad
         is BridgeClient.State.NotPaired -> "Not paired" to NB.Muted
         BridgeClient.State.Stopped -> "Stopped" to NB.Muted
@@ -195,6 +196,7 @@ private fun ConnectionCard(bridge: BridgeClient.State, paired: PairedMac?) {
     val detail = when (bridge) {
         is BridgeClient.State.Connected -> "${bridge.macName}\nEncrypted · ${bridge.host}"
         is BridgeClient.State.Waiting -> listOfNotNull(paired?.name, bridge.reason).joinToString("\n")
+        is BridgeClient.State.Reconnecting -> listOfNotNull(paired?.name, bridge.reason).joinToString("\n")
         is BridgeClient.State.NotPaired -> bridge.reason ?: "Pair once and it reconnects by itself."
         else -> paired?.name ?: ""
     }

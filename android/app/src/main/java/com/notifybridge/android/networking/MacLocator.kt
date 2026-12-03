@@ -34,7 +34,7 @@ object MacLocator {
         Log.i(TAG, "Scanning ${hosts.size} addresses for the Mac")
         if (hosts.isEmpty()) return@withContext null
 
-        val permits = Semaphore(48)
+        val permits = Semaphore(if (hosts.size > 600) 128 else 48)
         coroutineScope {
             val found = CompletableDeferred<String?>()
             val probes = hosts.map { host ->
@@ -56,37 +56,48 @@ object MacLocator {
 
     /**
      * Every other address on the phone's local IPv4 subnets: the hotspot
-     * (e.g. swlan0) and Wi-Fi, not mobile data. Subnets larger than /24 are
-     * narrowed to the phone's own /24.
+     * (e.g. swlan0) and Wi-Fi, not mobile data. Ordered so the likely ones
+     * come first: the hotspot, then the phone's own /24 on each network, then
+     * the rest of larger networks (routers often use /21–/23), up to /21.
      */
     private fun candidateHosts(): List<String> {
         val skipPrefixes = listOf("rmnet", "ccmni", "dummy", "tun", "lo", "p2p")
-        val hosts = mutableListOf<String>()
+        val nearby = mutableListOf<String>()
+        val wider = mutableListOf<String>()
         val interfaces = try {
             NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't list network interfaces: ${e.message}")
             emptyList()
         }
-        for (ni in interfaces) {
+        // The hotspot interface first: that's where the Mac usually is.
+        val ordered = interfaces.sortedBy { if (it.name.startsWith("swlan") || it.name.startsWith("ap")) 0 else 1 }
+        for (ni in ordered) {
             if (!ni.isUp || ni.isLoopback || skipPrefixes.any { ni.name.startsWith(it) }) continue
             for (ia in ni.interfaceAddresses) {
                 val addr = ia.address as? Inet4Address ?: continue
                 if (!addr.isSiteLocalAddress) continue
                 val prefix = ia.networkPrefixLength.toInt()
                 if (prefix !in 16..30) continue
-                val effective = maxOf(prefix, 24)
-                val own = addr.toInt()
-                val mask = (-1 shl (32 - effective))
-                val network = own and mask
-                val broadcast = network or mask.inv()
                 Log.i(TAG, "Local network ${ni.name}: ${addr.hostAddress}/$prefix")
-                for (ip in (network + 1) until broadcast) {
-                    if (ip != own) hosts += ip.toDotted()
+                val own = addr.toInt()
+                val inner = range(own, maxOf(prefix, 24))
+                for (ip in inner) if (ip != own) nearby += ip.toDotted()
+                if (prefix < 24) {
+                    for (ip in range(own, maxOf(prefix, 21))) {
+                        if (ip != own && ip !in inner) wider += ip.toDotted()
+                    }
                 }
             }
         }
-        return hosts.distinct()
+        return (nearby + wider).distinct()
+    }
+
+    /** Host addresses of the /[prefix] network containing [own]. */
+    private fun range(own: Int, prefix: Int): IntRange {
+        val mask = -1 shl (32 - prefix)
+        val network = own and mask
+        return (network + 1) until (network or mask.inv())
     }
 
     suspend fun isReachable(host: String): Boolean = withContext(Dispatchers.IO) { isPortOpen(host, 1500) }

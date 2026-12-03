@@ -1,9 +1,17 @@
 package com.notifybridge.android.networking
 
 import android.Manifest
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.PackageManager
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.os.Build
+import android.os.SystemClock
 import android.provider.Settings
 import android.util.Base64
 import android.util.Log
@@ -33,6 +41,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -67,6 +76,8 @@ object BridgeClient {
         data object Searching : State
         data class Connecting(val host: String, val pairing: Boolean) : State
         data class Connected(val host: String, val macName: String, val macModel: String) : State
+        /** A working connection was lost; finding the Mac again. */
+        data class Reconnecting(val reason: String) : State
         data class Waiting(val reason: String) : State
     }
 
@@ -81,6 +92,30 @@ object BridgeClient {
 
     /** Messages from features (notifications, …) waiting to go to the Mac. */
     private val outbox = Channel<Pair<String, JSONObject>>(512, BufferOverflow.DROP_OLDEST)
+
+    // MARK: Liveness
+    //
+    // A connection can die without either side being told (the Mac changed
+    // network, Wi-Fi went away under it). TCP then takes minutes to notice, and
+    // the phone would show Connected all that time. So the phone watches for
+    // silence: the Mac pings every 15 s, and a network change triggers a ping
+    // of our own that must be answered quickly.
+
+    /** No frame from the Mac for this long means the connection is dead. */
+    private const val SILENCE_TIMEOUT_MS = 35_000L
+    /** After a network change, the Mac must answer our ping within this. */
+    private const val PROBE_TIMEOUT_MS = 6_000L
+
+    @Volatile private var lastFrameAt = 0L
+    @Volatile private var probeSentAt = 0L
+    /** Asks the running session to check the Mac is still there. */
+    private val livenessCheck = Channel<Unit>(Channel.CONFLATED)
+
+    /** The connection was authenticated, then stopped working. */
+    private class ConnectionLost(message: String) : Exception(message)
+
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var hotspotReceiver: BroadcastReceiver? = null
 
     /** Sealed messages carry sequence numbers, so sends must not interleave. */
     private val sendLock = Mutex()
@@ -144,13 +179,64 @@ object BridgeClient {
         appContext = ctx
         this.scope = scope
         PairingStore.init(ctx)
+        watchNetworks(ctx)
         job = scope.launch { run(ctx) }
     }
 
     fun stop() {
         job?.cancel()
         job = null
+        appContext?.let { unwatchNetworks(it) }
         _state.value = State.Stopped
+    }
+
+    /**
+     * Wi-Fi or the hotspot turning on or off can strand the connection on a
+     * path that no longer works, or make the Mac reachable again: check the
+     * live connection, or retry now instead of waiting out the backoff.
+     */
+    private fun watchNetworks(context: Context) {
+        if (networkCallback != null) return
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) = networkChanged("network available")
+            override fun onLost(network: Network) = networkChanged("network lost")
+        }
+        val request = NetworkRequest.Builder()
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_RESTRICTED)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_TRUSTED)
+            .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        try {
+            context.getSystemService(ConnectivityManager::class.java).registerNetworkCallback(request, callback)
+            networkCallback = callback
+        } catch (e: Exception) {
+            Log.w(TAG, "Couldn't watch network changes: $e")
+        }
+        // The hotspot isn't a "network" to apps; its on/off broadcast still arrives.
+        val receiver = object : BroadcastReceiver() {
+            override fun onReceive(context: Context, intent: Intent) = networkChanged("hotspot changed")
+        }
+        ContextCompat.registerReceiver(
+            context, receiver, IntentFilter("android.net.wifi.WIFI_AP_STATE_CHANGED"), ContextCompat.RECEIVER_NOT_EXPORTED
+        )
+        hotspotReceiver = receiver
+    }
+
+    private fun unwatchNetworks(context: Context) {
+        networkCallback?.let { runCatching { context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(it) } }
+        networkCallback = null
+        hotspotReceiver?.let { runCatching { context.unregisterReceiver(it) } }
+        hotspotReceiver = null
+    }
+
+    private fun networkChanged(why: String) {
+        val s = scope ?: return
+        s.launch {
+            delay(1_500)   // let addresses and routes settle
+            Log.i(TAG, "Network change ($why): checking the connection")
+            if (_state.value is State.Connected) livenessCheck.trySend(Unit) else wakeUp()
+        }
     }
 
     /**
@@ -178,6 +264,8 @@ object BridgeClient {
 
     private suspend fun run(context: Context) {
         var failures = 0
+        /** Set after a working connection ends, so the UI says "Reconnecting". */
+        var lostReason: String? = null
         while (true) {
             if (!hasLocalNetworkPermission(context)) {
                 _state.value = State.Waiting("Allow the Nearby devices permission for NotifyBridge so it can reach your Mac.")
@@ -194,7 +282,7 @@ object BridgeClient {
             }
 
             // A QR code names the Mac's address; otherwise find the paired Mac.
-            _state.value = State.Searching
+            _state.value = lostReason?.let { State.Reconnecting(it) } ?: State.Searching
             val host = if (offer != null) {
                 if (MacLocator.isReachable(offer.host)) offer.host else MacLocator.find(null)
             } else {
@@ -205,10 +293,19 @@ object BridgeClient {
                 "Mac not found. Open NotifyBridge on the Mac and join this phone's hotspot."
             } else {
                 try {
-                    if (session(context, host, offer)) failures = 0
+                    if (session(context, host, offer)) {
+                        failures = 0
+                        lostReason = "Connection to the Mac closed."
+                    }
                     "Connection to the Mac closed."
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: ConnectionLost) {
+                    // It was working: look again straight away.
+                    Log.w(TAG, "Connection lost: ${e.message}")
+                    failures = 0
+                    lostReason = e.message
+                    e.message ?: "Connection lost."
                 } catch (e: PairingRejected) {
                     Log.w(TAG, "Pairing rejected: ${e.code} ${e.message}")
                     if (offer != null) {
@@ -232,7 +329,11 @@ object BridgeClient {
             failures++
             val delayMs = min(MAX_RETRY_DELAY_MS, 1000L shl min(failures - 1, 4))
             Log.i(TAG, "$reason Retrying in ${delayMs / 1000}s")
-            _state.value = State.Waiting(reason)
+            // Right after losing a working connection, keep saying "Reconnecting"
+            // through the first quick retry; after that, "Not connected".
+            val recent = lostReason
+            _state.value = if (recent != null && failures <= 1) State.Reconnecting(recent) else State.Waiting(reason)
+            if (failures > 1) lostReason = null
             pause(delayMs)
         }
     }
@@ -259,7 +360,10 @@ object BridgeClient {
         _state.value = State.Connecting(host, pairingMode)
         Log.i(TAG, "Connecting to ws://$host:${NetworkConfig.PORT}${NetworkConfig.SERVER_PATH} (${if (pairingMode) "pairing" else "reconnect"})")
 
+        var lost: String? = null
         try {
+        coroutineScope {
+        val socket = launch {
         http.webSocket(host = host, port = offer?.port ?: NetworkConfig.PORT, path = NetworkConfig.SERVER_PATH) {
             send(Protocol.encode(Protocol.Type.HELLO, Protocol.helloPayload(
                 deviceId = phoneId,
@@ -282,6 +386,7 @@ object BridgeClient {
             var macModel = ""
 
             for (frame in incoming) {
+                lastFrameAt = SystemClock.elapsedRealtime()
                 if (frame is Frame.Binary) {
                     // File data; only valid after authentication.
                     val ch = channel ?: throw SecureChannel.ChannelException("Binary frame before authentication")
@@ -358,6 +463,9 @@ object BridgeClient {
                             for ((type, payload) in outbox) sendSealed(authed, type, payload)
                         }
 
+                        lastFrameAt = SystemClock.elapsedRealtime()
+                        probeSentAt = 0L
+                        while (livenessCheck.tryReceive().isSuccess) { /* stale */ }
                         activeSession = this
                         activeChannel = authed
                         _state.value = State.Connected(host, macName, macModel)
@@ -382,13 +490,48 @@ object BridgeClient {
             handshakeTimer.cancel()
             Log.i(TAG, "WebSocket closed: ${closeReason.await()}")
         }
+        }
+
+        // Ends the connection when the Mac has gone quiet (see Liveness).
+        val watchdog = launch {
+            while (true) {
+                val asked = withTimeoutOrNull(2_000) { livenessCheck.receive() } != null
+                val session = activeSession
+                val ch = activeChannel
+                if (!connected || session == null || ch == null) continue
+                val now = SystemClock.elapsedRealtime()
+                if (asked && probeSentAt == 0L) {
+                    probeSentAt = now
+                    // Don't let a stuck send hold up the watchdog.
+                    launch { withTimeoutOrNull(PROBE_TIMEOUT_MS) { runCatching { session.sendSealed(ch, Protocol.Type.PING) } } }
+                }
+                val probe = probeSentAt
+                if (probe != 0L && lastFrameAt >= probe) probeSentAt = 0L
+                lost = when {
+                    session.outgoing.isClosedForSend -> "The connection to the Mac dropped."
+                    now - lastFrameAt > SILENCE_TIMEOUT_MS -> "The Mac stopped answering."
+                    probe != 0L && lastFrameAt < probe && now - probe > PROBE_TIMEOUT_MS ->
+                        "The network changed and the Mac stopped answering."
+                    else -> null
+                }
+                if (lost != null) {
+                    socket.cancel()
+                    break
+                }
+            }
+        }
+        socket.join()
+        watchdog.cancel()
+        }
         } finally {
             if (activeSession != null) {
                 activeSession = null
                 activeChannel = null
                 FileTransfers.onDisconnected()
             }
+            probeSentAt = 0L
         }
+        lost?.let { throw ConnectionLost(it) }
         return connected
     }
 
