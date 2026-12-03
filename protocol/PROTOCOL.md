@@ -219,10 +219,13 @@ Empty payload. `re` must be the `ping`'s `id`.
 
 | Type | Direction | Payload |
 |---|---|---|
-| `device_status` | phone → Mac | `{"battery": 0–100, "charging": bool, "network": "5G" \| "4G" \| "3G" \| "2G" \| "Wi-Fi calling" \| null}` |
+| `device_status` | phone → Mac | `{"battery": 0–100, "charging": bool, "plugged": bool, "network": "5G" \| "4G" \| "3G" \| "2G" \| "Wi-Fi calling" \| null}` |
 
 Sent right after authentication and whenever any value changes (the phone
-listens to `ACTION_BATTERY_CHANGED`). `network` needs `READ_PHONE_STATE`
+listens to `ACTION_BATTERY_CHANGED` and charger connect/disconnect).
+`charging` means power is going into the battery; `plugged` means a charger is
+connected, which can be true while `charging` is false (full, or battery
+protection). `network` needs `READ_PHONE_STATE`
 and is null without it.
 
 ## Find my phone (sealed)

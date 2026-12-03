@@ -136,6 +136,11 @@ private struct PhoneCard: View {
                         RingButton()
                     }
                     BatteryGauge(level: status.battery, charging: status.charging)
+                    Text(status.chargeText)
+                        .font(.caption)
+                        .foregroundStyle(status.charging ? .green : .secondary)
+                        .contentTransition(.opacity)
+                        .animation(.default, value: status.chargeText)
                     if let network = status.network {
                         Text(network)
                             .font(.caption.weight(.semibold))
@@ -243,7 +248,7 @@ private struct BatteryGauge: View {
                 .frame(width: 2.5, height: 6)
                 .padding(.leading, -5)
         }
-        .help(charging ? "Charging" : "Battery")
+        .help(charging ? "Charging" : "Not charging")
     }
 
     private var fill: Color {

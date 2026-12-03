@@ -102,8 +102,20 @@ nonisolated struct DeviceStatusPayload: Codable, Sendable, Equatable {
     /// 0–100.
     let battery: Int
     let charging: Bool
+    /// A charger is connected (it may not be charging: full, or battery protection).
+    /// Missing from phones before 1.0.7.
+    var plugged: Bool? = nil
     /// "5G", "4G", "3G", "Wi-Fi"… or nil if unknown.
     let network: String?
+}
+
+extension DeviceStatusPayload {
+    /// "Charging", "Plugged in, not charging" or "Not charging".
+    var chargeText: String {
+        if charging { return "Charging" }
+        if plugged == true { return "Plugged in, not charging" }
+        return "Not charging"
+    }
 }
 
 /// `find_phone`: Mac → phone, start or stop ringing.

@@ -20,15 +20,28 @@ object DeviceStatus {
 
     private lateinit var app: Context
     private var receiver: BroadcastReceiver? = null
-    private var lastSent: Triple<Int, Boolean, String?>? = null
+    private data class Status(val battery: Int, val charging: Boolean, val plugged: Boolean, val network: String?)
+
+    private var lastSent: Status? = null
+    /** The latest ACTION_BATTERY_CHANGED, which is current the moment a charger goes in or out. */
+    private var lastBatteryIntent: Intent? = null
 
     fun start(context: Context) {
         app = context.applicationContext
         if (receiver != null) return
         val r = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) = sendIfChanged()
+            override fun onReceive(context: Context, intent: Intent) {
+                if (intent.action == Intent.ACTION_BATTERY_CHANGED) lastBatteryIntent = intent
+                sendIfChanged()
+            }
         }
-        ContextCompat.registerReceiver(app, r, IntentFilter(Intent.ACTION_BATTERY_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
+        val filter = IntentFilter().apply {
+            addAction(Intent.ACTION_BATTERY_CHANGED)
+            addAction(Intent.ACTION_POWER_CONNECTED)
+            addAction(Intent.ACTION_POWER_DISCONNECTED)
+        }
+        // The sticky battery intent comes back straight away: the state right now.
+        lastBatteryIntent = ContextCompat.registerReceiver(app, r, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
         receiver = r
     }
 
@@ -39,9 +52,13 @@ object DeviceStatus {
 
     /** The current status, for sending right after connecting. */
     fun snapshot(): JSONObject {
-        val (battery, charging, network) = read()
-        lastSent = Triple(battery, charging, network)
-        return JSONObject().put("battery", battery).put("charging", charging).put("network", network ?: JSONObject.NULL)
+        val now = read()
+        lastSent = now
+        return JSONObject()
+            .put("battery", now.battery)
+            .put("charging", now.charging)
+            .put("plugged", now.plugged)
+            .put("network", now.network ?: JSONObject.NULL)
     }
 
     private fun sendIfChanged() {
@@ -50,10 +67,20 @@ object DeviceStatus {
         BridgeClient.sendIfConnected(TYPE, snapshot())
     }
 
-    private fun read(): Triple<Int, Boolean, String?> {
-        val battery = app.getSystemService(BatteryManager::class.java)
-        val level = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY).coerceIn(0, 100)
-        return Triple(level, battery.isCharging, networkType())
+    private fun read(): Status {
+        val manager = app.getSystemService(BatteryManager::class.java)
+        val intent = lastBatteryIntent
+        val level = intent?.let {
+            val l = it.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+            val s = it.getIntExtra(BatteryManager.EXTRA_SCALE, 100)
+            if (l >= 0 && s > 0) l * 100 / s else null
+        } ?: manager.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val plugged = (intent?.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0) ?: 0) != 0
+        val status = intent?.getIntExtra(BatteryManager.EXTRA_STATUS, -1) ?: -1
+        // "Charging" means power is going into the battery; plugged in at full or
+        // with battery protection is "not charging".
+        val charging = if (status >= 0) status == BatteryManager.BATTERY_STATUS_CHARGING else manager.isCharging
+        return Status(level.coerceIn(0, 100), charging, plugged, networkType())
     }
 
     @SuppressLint("MissingPermission")

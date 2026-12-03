@@ -23,6 +23,8 @@ struct MenuBarContent: View {
                         if let status = connection.phoneStatus {
                             Text("·")
                             BatteryLabel(status: status)
+                            Text(status.charging ? "Charging" : "Not charging")
+                                .foregroundStyle(status.charging ? .green : .secondary)
                             if let network = status.network {
                                 Text("·")
                                 Text(network)
