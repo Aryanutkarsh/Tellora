@@ -37,9 +37,16 @@ class FileShareActivity : Activity() {
             forward.clipData = ClipData.newRawUri("files", uris.first()).apply {
                 uris.drop(1).forEach { addItem(ClipData.Item(it)) }
             }
-            startService(forward)
-            val count = if (uris.size == 1) "1 file" else "${uris.size} files"
-            Toast.makeText(this, "Sending $count to computer", Toast.LENGTH_SHORT).show()
+            val message = try {
+                startService(forward)
+                if (uris.size == 1) "Sending 1 file to computer" else "Sending ${uris.size} files to computer"
+            } catch (e: SecurityException) {
+                // The sharing app didn't let Tellora read the file.
+                "Tellora isn't allowed to read that file. Try sharing it from the Files app."
+            } catch (e: Exception) {
+                "Couldn't send: ${e.message ?: "unknown error"}"
+            }
+            Toast.makeText(this, message, Toast.LENGTH_LONG).show()
         }
         finish()
         overridePendingTransition(0, 0)
