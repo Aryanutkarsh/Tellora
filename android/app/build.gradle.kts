@@ -4,17 +4,17 @@ plugins {
 }
 
 android {
-    namespace = "com.notifybridge.android"
+    namespace = "com.tellora.android"
     compileSdk {
         version = release(37)
     }
 
     defaultConfig {
-        applicationId = "com.notifybridge.android"
+        applicationId = "com.tellora.android"
         minSdk = 29
         targetSdk = 37
-        versionCode = 11
-        versionName = "1.0.10"
+        versionCode = 12
+        versionName = "2.0.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

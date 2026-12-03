@@ -1,10 +1,10 @@
 #!/bin/bash
 # Builds the Windows app (cross-built on this Mac) into dist/:
-#   dist/NotifyBridge-<version>-Windows.zip
-#     NotifyBridge/NotifyBridge.cmd     launcher (no console window)
-#     NotifyBridge/NotifyBridge.ico     app icon (Start Menu / Send To shortcuts)
-#     NotifyBridge/app/NotifyBridge.jar the app, with the Windows x64 Compose/Skiko natives
-#     NotifyBridge/runtime/             Temurin JRE 21 for Windows x64
+#   dist/Tellora-<version>-Windows.zip
+#     Tellora/Tellora.cmd      launcher (no console window)
+#     Tellora/Tellora.ico      app icon (Start Menu / Send To shortcuts)
+#     Tellora/app/Tellora.jar  the app, with the Windows x64 Compose/Skiko natives
+#     Tellora/runtime/         Temurin JRE 21 for Windows x64
 # Needs: JDK 21 (for Gradle), curl, unzip, zip, sips, python3. The JRE is
 # downloaded once from Adoptium, checked against its published SHA-256, and
 # cached in windows/build/cache/.
@@ -15,11 +15,11 @@ WIN="$ROOT/windows"
 DIST="$ROOT/dist"
 CACHE="$WIN/build/cache"
 STAGE="$WIN/build/package"
-APP="$STAGE/NotifyBridge"
+APP="$STAGE/Tellora"
 mkdir -p "$DIST" "$CACHE"
 
 VERSION=$(grep -m1 '^version = ' "$WIN/build.gradle.kts" | cut -d'"' -f2)
-echo "NotifyBridge $VERSION for Windows x64"
+echo "Tellora $VERSION for Windows x64"
 
 if [ -z "${JAVA_HOME:-}" ]; then
   for candidate in /Library/Java/JavaVirtualMachines/openjdk-21.jdk/Contents/Home /opt/homebrew/opt/openjdk@21; do
@@ -31,7 +31,7 @@ echo "Using JAVA_HOME=${JAVA_HOME:-<system>}"
 # ── 1. The app jar, with Windows natives ─────────────────────────────────────
 echo "→ App jar (Windows x64 natives)"
 (cd "$WIN" && ./gradlew -q --console=plain -Pnb.target=windows-x64 shadowJar)
-JAR="$WIN/build/libs/NotifyBridge.jar"
+JAR="$WIN/build/libs/Tellora.jar"
 JAR_LIST=$(unzip -l "$JAR")
 if ! grep -q ' skiko-windows-x64.dll$' <<<"$JAR_LIST"; then
   echo "The jar has no Windows Skiko library." >&2; exit 1
@@ -92,7 +92,7 @@ echo "  SHA-256 OK ($ACTUAL)"
 echo "→ Staging"
 rm -rf "$STAGE"
 mkdir -p "$APP/app"
-cp "$JAR" "$APP/app/NotifyBridge.jar"
+cp "$JAR" "$APP/app/Tellora.jar"
 
 UNPACK="$STAGE/.jre-unpack"
 mkdir -p "$UNPACK"
@@ -106,19 +106,19 @@ rm -rf "$UNPACK"
 
 # The launcher: `start` with javaw, so no console window stays open. Extra
 # arguments (file paths) are passed on. CRLF line endings for cmd.exe.
-printf '@echo off\r\nrem NotifyBridge for Windows %s\r\nstart "" "%%~dp0runtime\\bin\\javaw.exe" -jar "%%~dp0app\\NotifyBridge.jar" %%*\r\n' \
-  "$VERSION" > "$APP/NotifyBridge.cmd"
+printf '@echo off\r\nrem Tellora for Windows %s\r\nstart "" "%%~dp0runtime\\bin\\javaw.exe" -jar "%%~dp0app\\Tellora.jar" %%*\r\n' \
+  "$VERSION" > "$APP/Tellora.cmd"
 
 # ── 4. Icon: multi-size .ico from the Mac app icon ──────────────────────────
 echo "→ Icon"
-ICONSET="$ROOT/macos/MyApp/Assets.xcassets/AppIcon.appiconset"
+ICONSET="$ROOT/macos/Tellora/Assets.xcassets/AppIcon.appiconset"
 ICONWORK="$STAGE/.icon"
 mkdir -p "$ICONWORK"
 for size in 16 24 32 48 64 128 256; do
   sips -s format png -z "$size" "$size" "$ICONSET/icon_512x512.png" --out "$ICONWORK/$size.png" >/dev/null
 done
 # ICO with PNG-compressed entries (Windows Vista and later).
-python3 -I - "$ICONWORK" "$APP/NotifyBridge.ico" <<'PY'
+python3 -I - "$ICONWORK" "$APP/Tellora.ico" <<'PY'
 import os, struct, sys
 src, out = sys.argv[1], sys.argv[2]
 sizes = [16, 24, 32, 48, 64, 128, 256]
@@ -137,13 +137,13 @@ rm -rf "$ICONWORK"
 
 # ── 5. Zip ──────────────────────────────────────────────────────────────────
 echo "→ Zip"
-ZIP="$DIST/NotifyBridge-$VERSION-Windows.zip"
+ZIP="$DIST/Tellora-$VERSION-Windows.zip"
 rm -f "$ZIP"
-(cd "$STAGE" && zip -qr -X "$ZIP" NotifyBridge)
+(cd "$STAGE" && zip -qr -X "$ZIP" Tellora)
 
 echo
 ls -lh "$ZIP"
 # Top-level contents (the runtime folder holds a few hundred files).
 ZIP_LIST=$(unzip -l "$ZIP")
-grep -E ' NotifyBridge/([^/]+|app/[^/]+|runtime/[^/]+/?)$' <<<"$ZIP_LIST" || true
+grep -E ' Tellora/([^/]+|app/[^/]+|runtime/[^/]+/?)$' <<<"$ZIP_LIST" || true
 tail -1 <<<"$ZIP_LIST"

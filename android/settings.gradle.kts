@@ -22,5 +22,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "NotifyBridge"
+rootProject.name = "Tellora"
 include(":app")

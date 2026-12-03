@@ -8,8 +8,8 @@ plugins {
     id("com.gradleup.shadow") version "9.6.1"
 }
 
-group = "com.notifybridge"
-version = "1.0.10"
+group = "com.tellora"
+version = "2.0.0"
 
 // The Windows build is cross-built on a Mac. Compose's desktop artifacts carry
 // the Skiko natives for every OS; `-Pnb.target=windows-x64` keeps only the
@@ -49,15 +49,15 @@ kotlin {
 
 compose.desktop {
     application {
-        mainClass = "com.notifybridge.windows.MainKt"
+        mainClass = "com.tellora.windows.MainKt"
     }
 }
 
 // Development runs next to the real Mac app (which owns port 8765):
-// `NB_PORT=18765 ./gradlew run` serves on another port.
+// `TELLORA_PORT=18765 ./gradlew run` serves on another port.
 tasks.withType<JavaExec>().configureEach {
-    providers.environmentVariable("NB_PORT").orNull?.let { systemProperty("nb.port", it) }
-    providers.environmentVariable("NB_INSTANCE_PORT").orNull?.let { systemProperty("nb.instancePort", it) }
+    providers.environmentVariable("TELLORA_PORT").orNull?.let { systemProperty("tellora.port", it) }
+    providers.environmentVariable("TELLORA_INSTANCE_PORT").orNull?.let { systemProperty("tellora.instancePort", it) }
 }
 
 tasks.test {
@@ -77,7 +77,7 @@ val usedIcons: Set<String> = fileTree("src/main/kotlin").files.flatMap { file ->
 }.toSet()
 val iconClass = Regex("""androidx/compose/material/icons/((?:automirrored/)?[a-z]+)/(\w+?)Kt(\$.*)?\.class""")
 
-// One self-contained jar: dist/…/app/NotifyBridge.jar.
+// One self-contained jar: dist/…/app/Tellora.jar.
 tasks.shadowJar {
     // The excludes below depend on these, so they count as inputs.
     inputs.property("nbTarget", target ?: "current")
@@ -86,10 +86,10 @@ tasks.shadowJar {
         val match = iconClass.matchEntire(element.path)
         match != null && "${match.groupValues[1]}/${match.groupValues[2]}" !in usedIcons
     }
-    archiveFileName.set("NotifyBridge.jar")
+    archiveFileName.set("Tellora.jar")
     manifest {
         attributes(
-            "Main-Class" to "com.notifybridge.windows.MainKt",
+            "Main-Class" to "com.tellora.windows.MainKt",
             "Implementation-Version" to project.version,
         )
     }

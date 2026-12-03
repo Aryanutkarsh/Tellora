@@ -47,7 +47,7 @@
         android:label="@string/app_name"
         android:roundIcon="@mipmap/ic_launcher_round"
         android:supportsRtl="true"
-        android:theme="@style/Theme.NotifyBridge">
+        android:theme="@style/Theme.Tellora">
 
         <receiver
             android:name=".BootReceiver"
@@ -66,7 +66,7 @@
         <service
             android:name=".notifications.NotifyListener"
             android:exported="true"
-            android:label="NotifyBridge"
+            android:label="Tellora"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
@@ -80,7 +80,7 @@
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity=""
-            android:label="Send to Mac"
+            android:label="Send to computer"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.PROCESS_TEXT" />
@@ -102,14 +102,14 @@
             android:taskAffinity=""
             android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
-        <!-- "Send file to Mac" in the Share menu -->
+        <!-- "Send file to computer" in the Share menu -->
         <activity
             android:name=".files.FileShareActivity"
             android:exported="true"
             android:excludeFromRecents="true"
             android:noHistory="true"
             android:taskAffinity=""
-            android:label="Send file to Mac"
+            android:label="Send file to computer"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />
@@ -127,7 +127,7 @@
             android:name=".MainActivity"
             android:exported="true"
             android:label="@string/app_name"
-            android:theme="@style/Theme.NotifyBridge"
+            android:theme="@style/Theme.Tellora"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
