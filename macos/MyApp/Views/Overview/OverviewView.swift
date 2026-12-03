@@ -135,12 +135,8 @@ private struct PhoneCard: View {
                         MirrorButton()
                         RingButton()
                     }
-                    BatteryGauge(level: status.battery, charging: status.charging)
-                    Text(status.chargeText)
-                        .font(.caption)
-                        .foregroundStyle(status.charging ? .green : .secondary)
-                        .contentTransition(.opacity)
-                        .animation(.default, value: status.chargeText)
+                    BatteryGauge(level: status.battery, charging: status.charging,
+                                 plugged: status.plugged == true)
                     if let network = status.network {
                         Text(network)
                             .font(.caption.weight(.semibold))
@@ -222,6 +218,8 @@ struct RingButton: View {
 private struct BatteryGauge: View {
     let level: Int
     let charging: Bool
+    /// Plugged in but not charging (full, or battery protection): a plug instead of a bolt.
+    var plugged = false
 
     var body: some View {
         HStack(spacing: 6) {
@@ -235,8 +233,8 @@ private struct BatteryGauge: View {
                     .fill(fill)
                     .frame(width: max(2, 30 * CGFloat(level) / 100), height: 11)
                     .padding(.leading, 3)
-                if charging {
-                    Image(systemName: "bolt.fill")
+                if charging || plugged {
+                    Image(systemName: charging ? "bolt.fill" : "powerplug.fill")
                         .font(.system(size: 10, weight: .bold))
                         .foregroundStyle(.white)
                         .shadow(color: .black.opacity(0.5), radius: 1)
@@ -248,7 +246,7 @@ private struct BatteryGauge: View {
                 .frame(width: 2.5, height: 6)
                 .padding(.leading, -5)
         }
-        .help(charging ? "Charging" : "Not charging")
+        .help(charging ? "Charging" : (plugged ? "Plugged in, not charging" : "Not charging"))
     }
 
     private var fill: Color {

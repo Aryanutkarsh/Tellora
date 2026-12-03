@@ -23,8 +23,6 @@ struct MenuBarContent: View {
                         if let status = connection.phoneStatus {
                             Text("·")
                             BatteryLabel(status: status)
-                            Text(status.charging ? "Charging" : "Not charging")
-                                .foregroundStyle(status.charging ? .green : .secondary)
                             if let network = status.network {
                                 Text("·")
                                 Text(network)
@@ -109,8 +107,12 @@ struct BatteryLabel: View {
     var body: some View {
         HStack(spacing: 3) {
             Image(systemName: symbol)
+            if status.plugged == true && !status.charging {
+                Image(systemName: "powerplug.fill")
+            }
             Text("\(status.battery)%")
         }
+        .help(status.chargeText)
         .foregroundStyle(status.battery <= 15 && !status.charging ? .red : .secondary)
     }
 
