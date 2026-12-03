@@ -1,0 +1,26 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 760 256" font-family="-apple-system, Helvetica, Arial, sans-serif" font-size="13" role="img" aria-label="The file stays inside your home network and never reaches the internet">
+  <defs>
+    <marker id="g" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#9a9a90"/></marker>
+    <marker id="b" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L10 5L0 10z" fill="#2f6fdb"/></marker>
+  </defs>
+  <text x="24" y="30" font-size="15" font-weight="600" fill="#1d1d1f">The file stays inside your home network and never reaches the internet</text>
+  <rect x="24" y="52" width="478" height="180" rx="8" fill="#f2f2ef" stroke="#c9c9c0" stroke-width="1.25"/>
+  <text x="40" y="76" font-size="11.5" font-weight="600" fill="#6e6e73">YOUR HOME NETWORK (Wi-Fi radio, a few metres)</text>
+  <rect x="48" y="112" width="120" height="56" rx="8" fill="#fff" stroke="#c9c9c0" stroke-width="1.25"/>
+  <text x="108" y="136" text-anchor="middle" font-weight="600" fill="#1d1d1f">Phone</text>
+  <text x="108" y="154" text-anchor="middle" font-size="11.5" fill="#6e6e73">10.104.218.183</text>
+  <rect x="203" y="112" width="120" height="56" rx="8" fill="#fff" stroke="#c9c9c0" stroke-width="1.25"/>
+  <text x="263" y="136" text-anchor="middle" font-weight="600" fill="#1d1d1f">Router</text>
+  <text x="263" y="154" text-anchor="middle" font-size="11.5" fill="#6e6e73">local switchboard</text>
+  <rect x="358" y="112" width="120" height="56" rx="8" fill="#fff" stroke="#c9c9c0" stroke-width="1.25"/>
+  <text x="418" y="136" text-anchor="middle" font-weight="600" fill="#1d1d1f">Mac</text>
+  <text x="418" y="154" text-anchor="middle" font-size="11.5" fill="#6e6e73">10.104.218.184</text>
+  <path d="M168 140H199" stroke="#2f6fdb" stroke-width="2" fill="none" marker-end="url(#b)"/>
+  <path d="M323 140H354" stroke="#2f6fdb" stroke-width="2" fill="none" marker-end="url(#b)"/>
+  <text x="263" y="204" text-anchor="middle" font-size="11.5" font-weight="600" fill="#1d1d1f">Tellora file: phone to router to Mac, all by radio</text>
+  <path d="M263 112V96H663V108" stroke="#9a9a90" stroke-width="1.25" stroke-dasharray="5 4" fill="none" marker-end="url(#g)"/>
+  <text x="518" y="88" font-size="11.5" fill="#6e6e73">provider cable, unused</text>
+  <rect x="590" y="112" width="146" height="56" rx="8" fill="#fff" stroke="#c9c9c0" stroke-width="1.25"/>
+  <text x="663" y="136" text-anchor="middle" font-weight="600" fill="#1d1d1f">Internet</text>
+  <text x="663" y="154" text-anchor="middle" font-size="11.5" fill="#6e6e73">YouTube, Google, cloud</text>
+</svg>
