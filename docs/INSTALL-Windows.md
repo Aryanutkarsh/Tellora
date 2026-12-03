@@ -44,11 +44,14 @@ NotifyBridge's icon appears in the notification area (bottom right, next to
 the clock; click the **^** arrow if you don't see it). Closing the window
 keeps it running there. Right-click the icon for **Ring Phone** and **Quit**.
 
-The first time it runs, NotifyBridge adds itself to the **Start menu** and to
-Explorer's **Send to** menu.
+You only need **NotifyBridge.cmd** this once. The first time it runs,
+NotifyBridge:
 
-Optional: in NotifyBridge → **Settings**, turn on **Open NotifyBridge when you
-sign in to Windows**.
+- adds a **NotifyBridge** shortcut to the **Desktop** and the **Start menu**
+  (open it from either from now on),
+- adds itself to Explorer's **Send to** menu,
+- turns on **opening when you sign in to Windows**, quietly in the tray, so
+  it's always ready. You can turn that off in NotifyBridge → **Settings**.
 
 ## 2. Install on the phone
 
@@ -138,9 +141,9 @@ Prompt from that folder.
 - **Logs**: Settings → **Open Log Folder** (`%APPDATA%\NotifyBridge`).
 
 To uninstall: quit NotifyBridge (right-click the tray icon → Quit), turn off
-"Open when you sign in" first if you turned it on, then delete the
-NotifyBridge folder, `%APPDATA%\NotifyBridge`, and the NotifyBridge shortcuts in
-the Start menu and in `%APPDATA%\Microsoft\Windows\SendTo`.
+"Open when you sign in" in Settings first, then delete the NotifyBridge
+folder, `%APPDATA%\NotifyBridge`, and the NotifyBridge shortcuts on the
+Desktop, in the Start menu and in `%APPDATA%\Microsoft\Windows\SendTo`.
 
 ## Limits (Android and Windows rules, not bugs)
 

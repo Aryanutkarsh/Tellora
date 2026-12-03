@@ -65,7 +65,7 @@ object WindowsIntegration {
     // MARK: Shortcuts
 
     /**
-     * Start Menu\Programs\NotifyBridge.lnk, and SendTo\NotifyBridge.lnk so
+     * Start Menu\Programs\NotifyBridge.lnk, a Desktop shortcut, and SendTo\NotifyBridge.lnk so
      * Explorer's right-click → Send to → NotifyBridge sends files to the
      * phone. Both start javaw with the jar; Send to adds the selected paths
      * as arguments, which a running copy receives through [SingleInstance].
@@ -75,17 +75,21 @@ object WindowsIntegration {
         val jar = appJar
         if (!Platform.isWindows || jar == null) return "Shortcuts are created by the installed app on Windows."
         val appData = System.getenv("APPDATA") ?: return "APPDATA isn't set."
-        val targets = listOf(
-            File(appData, "Microsoft\\Windows\\Start Menu\\Programs\\NotifyBridge.lnk") to "Your Android phone on this PC",
-            File(appData, "Microsoft\\Windows\\SendTo\\NotifyBridge.lnk") to "Send to your phone with NotifyBridge",
-        )
         fun ps(text: String) = "'" + text.replace("'", "''") + "'"
+        // PowerShell expressions for each shortcut's path. The Desktop comes from
+        // GetFolderPath because OneDrive often moves it.
+        val targets = listOf(
+            ps(File(appData, "Microsoft\\Windows\\Start Menu\\Programs\\NotifyBridge.lnk").absolutePath) to "Your Android phone on this PC",
+            "(Join-Path ([Environment]::GetFolderPath('Desktop')) 'NotifyBridge.lnk')" to "Your Android phone on this PC",
+            ps(File(appData, "Microsoft\\Windows\\SendTo\\NotifyBridge.lnk").absolutePath) to "Send to your phone with NotifyBridge",
+        )
         val script = buildString {
             appendLine("\$ErrorActionPreference = 'Stop'")
             appendLine("\$shell = New-Object -ComObject WScript.Shell")
             for ((lnk, description) in targets) {
-                appendLine("New-Item -ItemType Directory -Force -Path ${ps(lnk.parent)} | Out-Null")
-                appendLine("\$s = \$shell.CreateShortcut(${ps(lnk.absolutePath)})")
+                appendLine("\$path = $lnk")
+                appendLine("New-Item -ItemType Directory -Force -Path (Split-Path \$path) | Out-Null")
+                appendLine("\$s = \$shell.CreateShortcut(\$path)")
                 appendLine("\$s.TargetPath = ${ps(javaw.absolutePath)}")
                 appendLine("\$s.Arguments = ${ps("-jar \"${jar.absolutePath}\"")}")
                 appendLine("\$s.WorkingDirectory = ${ps(jar.parentFile.parentFile.absolutePath)}")

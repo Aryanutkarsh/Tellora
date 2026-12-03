@@ -49,9 +49,11 @@ fun main(args: Array<String>) {
     )
     if (paths.isNotEmpty()) app.sendFiles(paths.map(::File))
 
-    // First run of the installed app: Start Menu and Send To shortcuts.
+    // First run of the installed app: Start Menu, Desktop and Send To
+    // shortcuts, and start at sign-in (it can be turned off in Settings).
     if (WindowsIntegration.isPackaged && !core.prefs.value.shortcutsCreated) {
         thread(name = "shortcuts", isDaemon = true) {
+            WindowsIntegration.setStartAtLogin(true)?.let { Log.w("App", it) }
             val error = WindowsIntegration.createShortcuts()
             if (error == null) core.prefs.update { it.copy(shortcutsCreated = true) } else Log.w("App", error)
         }
