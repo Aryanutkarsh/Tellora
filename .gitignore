@@ -12,3 +12,8 @@ android/.idea/
 # Release builds
 dist/
 build/
+
+# Windows app (Gradle)
+windows/build/
+windows/.gradle/
+windows/.kotlin/
