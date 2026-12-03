@@ -9,7 +9,7 @@ plugins {
 }
 
 group = "com.tellora"
-version = "2.0.0"
+version = "2.0.1"
 
 // The Windows build is cross-built on a Mac. Compose's desktop artifacts carry
 // the Skiko natives for every OS; `-Pnb.target=windows-x64` keeps only the
