@@ -1,0 +1,174 @@
+# Tellora aggressive test campaign — 2026-12-04
+
+Devices: Galaxy S24 (SM-S921E, Android 17, `com.tellora.android` 2.0.2 release, versionCode 14) over USB,
+and the Mac app from `/Applications/Tellora.app` (2.0.2). Both were on the same Wi-Fi (a shared /21 network:
+phone 10.104.218.183, Mac 10.104.218.184). **Another computer on that network (10.104.219.115) also listens
+on port 8765.**
+
+How things were observed:
+- Phone: `adb logcat -s Tellora` and system logcat.
+- Mac: `log stream --predicate 'subsystem == "com.tellora.mac"'`. This shows the Mac app's own log lines
+  (connections, files, clipboard, notifications). **I did not look at the Mac UI.**
+
+## Results
+
+| Test | Result | Key numbers |
+|---|---|---|
+| 1a Wi-Fi off/on ×20 (gaps 3/8/15/30 s) | **Partial** | 20/20 reconnected. Time from Wi-Fi on to "Connected": min 4.5 s, avg 7.5 s, median 6.5 s, max 17.0 s. 2 runs over 10 s (15.5 s, 17.0 s), both because a different computer answered first (Bug 4). Time from Wi-Fi off: 8.6–47 s, which includes the off gap. |
+| 1b Wi-Fi off/on during a 300 MB Mac → phone transfer | **Fail** | 2 of 2 tries failed (8 s outage and 45 s outage). The connection came back, but the Mac marked the transfer failed (`NWError 89`) and never re-offered it. Nothing resumed and nothing restarted (Bug 1). |
+| 1c Airplane mode on/off during the same transfer | **Fail** (transfer) / Pass (link) | Reconnected 7.5 s after airplane mode went off; Wi-Fi came back on by itself. The transfer failed the same way as 1b. |
+| 1d 10 min idle, screen off | **Partial** | 2 × 10 min: no disconnects on either side, and no Tellora log lines at all. But both times the screen came back on about 3 s after `KEYCODE_SLEEP` (system log: `wakeUp ... (tap) ... sec_touchscreen`), so this was not a true screen-off test. |
+| 2a Notification flood | **Pass** (phone side) | Burst: 300 posts in 56 s. Android only keeps 50 per app (`Package has already posted or enqueued 50 notifications`), so 251 were rejected by Android. The Mac logged 49 `Posted` (all of them; the 50th was the system's group summary, which Tellora doesn't forward by design). Rolling run: 300 posts and 300 removals; the Mac logged 300 `Posted` and 301 `Removed`, ending with "0 left". No crash, no ANR, listener stayed connected. Phone Java heap PSS 3.1 → 20.2 MB right after, then 5.5 MB after GC. Mac RSS 35.8 → 53.6 MB. |
+| 2b 1 GB file | **Pass** | SHA-256 matches. 94.6 s from "Receiving" to "Saved", so **10.8 MiB/s** end to end, including the phone's hash check and its copy into MediaStore. A 300 MiB file with no disruption took 24.4 s (**12.3 MiB/s**), SHA matches. |
+| 2b 50 small files (1–200 KB) back to back | **Pass** | 50 separate sends queued in 1 s, all 50 saved within 7 s, all 50 SHA-256 match. |
+| 2b 0-byte file | **Pass** | Saved, SHA matches (empty hash). |
+| 2b Names: emoji, Hindi, spaces and `#&()` | **Pass** | `tt-emoji-😀🚀.txt`, `tt-हिंदी-फ़ाइल.txt` and `tt-with spaces and #&().txt` were saved with exact names, and the SHAs match. |
+| 2b Same name twice | **Pass** | Saved as `tt-dup.txt` and `tt-dup (1).txt`, with the right content in each (SHAs match). |
+| 2c Clipboard 200,000 chars | **Pass** | Phone: `Clipboard set from Mac (200000 chars)`, about 0.6 s after `pbcopy`. |
+| 2c Clipboard 200,001 chars | **Pass** | The Mac refused it (`Clipboard text too long to sync`), and nothing was sent. |
+| 2c 30 copies 0.3 s apart | **Pass** | 20 of 30 sent, because the Mac polls every 0.5 s and merges copies in between. The last value (309 chars) arrived. No crash. |
+| 2c Extra: 150,003 emoji characters | **Fail** | The Mac sent it, and the phone silently refused it (Bug 5). |
+| 2d Ring Phone spam | Skipped | Can't be triggered without the Mac UI. |
+| 3a Doze (force-idle, unplugged), 5 min | **Pass** | 5 notifications reached the Mac about 0.6 s after posting. 5 clipboard copies reached the phone in 0.25–0.5 s. No disconnects. |
+| 3a Restricted standby bucket | **Skipped (n/a)** | `set-standby-bucket restricted` had no effect. The bucket stayed 5 (EXEMPTED), because Tellora is on the user's battery-optimization allowlist (`user,com.tellora.android`). |
+| 3b Force-stop | **Pass** | It came back by itself in about 0.1 s: Android rebinds the notification listener (`Start proc ... for bound-service ... NotifyListener`), and that starts the bridge. Reconnected 0.38 s after force-stop. With `am start MainActivity`, it reconnected in 0.3 s. |
+| 3c Kill (low memory) | **Pass** (with a substitute) | `am kill` does nothing to a foreground-service process, and `kill -9` is not permitted. I used `am crash` instead. Service restart was scheduled after 1 s, the process started after 4.3 s, and it reconnected **4.45 s** after the crash. |
+| 3d `adb install -r` mid-session | **Pass** | Install took 2 s. The process restarted 0.76 s after it was killed, and reconnected **1.1 s** after the kill. Pairing was kept. |
+| 3e Reboot | **Pass** | Reboot sent at 03:04:47, `boot_completed` by 03:05:25, connected at 03:05:50: **63 s after the reboot command, about 25 s after boot completed**. The Mac noticed the phone was gone 29 s after the reboot. |
+
+Memory, from start to end: phone TOTAL PSS was 43 MB at start, 56 MB before the flood, 42 MB after the flood
+and transfers, and 12.6 MB after the reboot. Mac RSS was **19.7 MB → 35.8 → 53.6 (after the flood) → 37 → 57 MB at the
+end**. The Mac app grew about 3× over the session and didn't go back down. It's worth watching, but I can't call it a leak from these numbers alone.
+
+## Bugs found (most severe first)
+
+### 1. High — A Mac → phone transfer is lost when the Wi-Fi drops; it never resumes
+**What happened:** In 3 of 3 tries (Wi-Fi off 8 s, Wi-Fi off 45 s, airplane mode 20 s) during a 300 MB send,
+the phone reconnected fine. But at the moment it reconnected, the Mac marked the transfer **failed** instead of
+"waiting", and never offered it again. The phone keeps its transfer as "Waiting for the computer" forever, and
+its partial file stays in the app cache.
+
+Mac log (all three tries look the same):
+```
+02:17:25.482 [files] Sending tt-big.bin from 0
+02:17:45.503 [connection] Authenticated ...'s S24 (samsung SM-S921E)
+02:17:45.516 [files] Send failed: The operation couldn't be completed. (Network.NWError error 89 - Operation canceled)
+02:17:45.526 [connection] Connection from 10.104.218.183 closed before authenticating: A message failed to decrypt. ...
+```
+Phone log: `Receiving tt-big.bin from 0` → `WebSocket closed ... CLOSED_ABNORMALLY` → `Connected to ...`. There is
+no second `Receiving` line and no `Saved`.
+
+**Steps to reproduce:** Send a 300 MB file from the Mac. About 6 s in, run `adb shell svc wifi disable`, wait 8–45 s,
+then run `svc wifi enable`.
+
+**Likely cause** (from reading the code):
+- `macos/Tellora/Networking/ConnectionManager.swift:398-400` (`becomeCurrent`): the new connection closes the
+  old one. The file send still waiting on the old connection then fails with `NWError 89`.
+- `macos/Tellora/Services/FileTransferService.swift:261-263`: that error isn't `TransferError.disconnected` or
+  `CancellationError`, so it goes to the catch-all branch and becomes `.failed`.
+- `ConnectionManager.swift:256-260`: a session that was *replaced* returns early, so
+  `files.phoneDisconnected()` is never called for it. The transfer never gets marked `.waiting`.
+- `FileTransferService.swift:175`: `phoneConnected()` → `runQueue()` sees the old `queueTask` still set and
+  does nothing.
+
+  Bug 2 makes this happen every time, because the Mac never notices the old connection is dead before the
+  phone comes back.
+
+### 2. Medium — The Mac can't notice a dead phone while a file is being sent
+**What happened:** When the phone was idle, the Mac noticed it was gone in about 30 s (`Session ... ended: The phone
+stopped responding`, 29 s after the reboot). During a transfer, the Wi-Fi was off for 45 s and the phone took
+68 s to come back. In all that time the Mac logged **no** "Session ended". The old session was still current
+when the phone reconnected.
+
+**Likely cause:** `ConnectionManager.swift:438-450` (`heartbeatLoop`) checks the pong timeout only *after*
+`try await sendSealed(.ping, ...)` returns. That send waits for `NWConnection`'s `.contentProcessed`
+(`PhoneConnection.swift:55-58`). With the TCP send buffer full of file data going to a peer that has vanished, it
+never completes, so the heartbeat stalls. This also means the Mac UI likely shows "Connected" with a
+frozen progress bar during an outage (I didn't check the UI).
+
+### 3. Medium — "Open With → Tellora" opens the Mac's Phone Screen window and starts screen mirroring
+**What happened:** In 3 of 3 `open -a /Applications/Tellora.app <file>` calls, the phone started
+`MirrorConsentActivity` (Android's screen-capture consent) right away. A few seconds later
+`Mirroring the screen at 736x1600` was logged. The Mac's "Phone Screen" window (396×860) was open
+afterwards. Sending through the **Services menu** ("Send to Phone", `NSPerformService`) did **not** do this.
+```
+02:23:28.326 ActivityTaskManager: START u0 {...cmp=com.tellora.android/.mirror.MirrorConsentActivity} ...
+02:23:28.328 Tellora: Receiving tt-हिंदी-फ़ाइल.txt from 0
+02:23:31.965 Tellora: Mirroring the screen at 736x1600
+```
+Someone accepted the consent on the phone each time; I didn't tap anything. After this I used the Services path
+for sends, so the user wouldn't keep getting prompts.
+
+**Likely cause:** `macos/Tellora/App/TelloraApp.swift:16` puts `.handlesExternalEvents(matching: [])` only on the
+main `WindowGroup`. The `Window("Phone Screen", id: "mirror")` scene (line 19) has no such modifier, so SwiftUI
+probably opens it for the file-open event. Then `Views/Mirror/MirrorWindow.swift:22-23` calls `mirror.start()`
+in `onAppear`. This is my best guess and I haven't confirmed it in a debugger.
+
+### 4. Medium/Low — Reconnect can hit another Tellora computer on the same network: a 15 s delay, and the phone's identity is sent to it
+**What happened:** In 3 of the 20+ reconnects (plus once in the log from before testing), the quick check of the
+last address failed while Wi-Fi was still settling. The subnet scan then found **10.104.219.115** first, which is a
+different computer with port 8765 open. The session failed, and the phone backed off 15 s:
+```
+01:57:18.968 Connecting to ws://10.104.219.115:8765/tellora (reconnect)
+01:57:19.156 Session with 10.104.219.115 failed: java.lang.IllegalStateException: A different computer answered at 10.104.219.115.
+01:57:19.156 A different computer answered at 10.104.219.115. Retrying in 15s
+```
+This caused both runs in 1a that took more than 10 s (15.5 s and 17.0 s after Wi-Fi came on).
+
+**Likely cause:** `android/.../networking/MacLocator.kt:31-37,49` returns the *first* host with port 8765 open, and
+the Mac id is only checked after connecting (`BridgeClient.kt:426-428`). That throws an ordinary exception, so
+it goes through normal backoff (`BridgeClient.kt:326-333`) instead of trying the next scan result. Also, the phone sends its
+`hello` (phone UUID, device name such as "…'s S24", model) **before** it checks the Mac's id
+(`BridgeClient.kt:371-377`). So any host on a shared Wi-Fi that answers on 8765 receives those details.
+
+### 5. Low — The clipboard limit is counted differently on each side, so emoji-heavy text is silently dropped
+**What happened:** I copied 150,003 characters, mostly emoji. The Mac logged `Sent clipboard to phone (150003 chars)`, but the phone
+never logged `Clipboard set from Mac`.
+
+**Cause:** The Mac checks `text.count` (graphemes) in `macos/Tellora/Services/ClipboardService.swift:126`. The phone
+checks `text.length` (UTF-16 units, so each emoji counts as 2) in
+`android/.../clipboard/ClipboardSync.kt:33`. The phone then returns `ok:false "Text is too long to sync."` without a log line. The Mac
+probably shows it as failed in its history (not checked in the UI).
+
+### 6. Low — Misleading messages
+- `BridgeClient.kt:296`: on an ordinary Wi-Fi network (no hotspot), the phone says "Computer not found. Open Tellora
+  on the computer and join this phone's hotspot." during every Wi-Fi outage.
+- `ConnectionManager.swift:256-259`: a session *replaced* by a newer one is logged as
+  "closed before authenticating" (and once with "A message failed to decrypt"), even though it had authenticated.
+
+### 7. Low — Partial files from failed transfers stay on the phone
+Because of Bug 1, the three failed 300 MB attempts left their partial files in the phone app's cache
+(`cacheDir/partial/<id>.part`, `FileTransfers.kt:262`). Nothing deletes them unless the Mac sends
+`file_cancel`, which it doesn't do here. I couldn't measure their size without `run-as` (it's a release build),
+and I couldn't delete them without clearing app data, which I wasn't allowed to do.
+
+### Other observations (not bugs)
+- After the reboot, the phone logged `Clipboard watcher: no log access (device-logs prompt not allowed)`, so automatic
+  phone → Mac clipboard needs the user to allow log access again after each boot.
+- After the reboot, the notification listener started at 03:05:32, but `BridgeService` only started at 03:05:49, when the boot
+  broadcast arrived. That is most of the 25 s between boot completing and the connection.
+- Android allows only 50 notifications per app, so "300 live notifications" can't be produced from one package.
+- In the middle of test 1a, `adb` lost the phone for about 10 s while its Wi-Fi was off. This was a host/USB problem, not
+  the app. Wi-Fi stayed off about 50 s longer than planned. The phone reconnected 0.4 s after Wi-Fi came back on.
+
+## Not tested / manual
+- **Phone → Mac file transfer:** manual. adb can't give Tellora read access to a file.
+- **Phone → Mac clipboard:** manual. It needs the app in focus or the log-reader prompt.
+- **Mac UI:** banners, transfer list, clipboard history, the "Connected" indicator. I read Mac log lines only. Where
+  the report says "the Mac logged …", that is the extent of the Mac-side check.
+- **Ring Phone spam:** needs the Mac UI.
+- **Restricted standby bucket:** Android ignored it because the app is on the battery-optimization allowlist.
+- **True screen-off idle:** the screen woke itself about 3 s after each sleep key press.
+- `cmd notification cancel` doesn't exist on this Android 17 build. To remove test notifications, I snoozed them
+  (`cmd notification snooze --for 1800000 <key>`). The Mac logged them as removed, and the reboot cleared them for good.
+
+## Cleanup
+- Phone: 58 `tt-*` files deleted from `Download/Tellora/` through MediaStore. Only the user's
+  `Tellora-2.0.2-Android.apk` is left. No `tt-*` files in `/sdcard/Download/`. No `tt-` notifications left (`cmd notification list`).
+- Phone settings: Wi-Fi **on**, airplane mode off, Doze unforced (`mForceIdle=false`), `dumpsys battery reset` done,
+  standby bucket unchanged (5/EXEMPTED).
+- The pairing and connection are intact (connected after the reboot). The phone app was never uninstalled or cleared, and no permission was revoked.
+  `adb install -r` reinstalled the same 2.0.2 APK.
+- Mac: clipboard restored from the saved copy, and its SHA-1 matches the original. No `tt-*` files in `~/Downloads/Tellora/` (no
+  phone → Mac transfers ran). Scratch files were deleted. The Mac Tellora app was not restarted.
+- Could not clean: the partial transfer files in the phone app's cache (Bug 7).
