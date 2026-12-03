@@ -20,17 +20,17 @@ android {
     }
 
     // Release signing. The keystore and passwords live outside the repo, in
-    // ~/.gradle/gradle.properties (NOTIFYBRIDGE_KEYSTORE, ..._STORE_PASSWORD,
+    // ~/.gradle/gradle.properties (TELLORA_KEYSTORE, ..._STORE_PASSWORD,
     // ..._KEY_ALIAS, ..._KEY_PASSWORD). Keep the keystore safe: updates for
     // friends must be signed with the same key.
     signingConfigs {
         create("release") {
-            val keystore = providers.gradleProperty("NOTIFYBRIDGE_KEYSTORE").orNull
+            val keystore = providers.gradleProperty("TELLORA_KEYSTORE").orNull
             if (keystore != null) {
                 storeFile = file(keystore)
-                storePassword = providers.gradleProperty("NOTIFYBRIDGE_STORE_PASSWORD").orNull
-                keyAlias = providers.gradleProperty("NOTIFYBRIDGE_KEY_ALIAS").orNull
-                keyPassword = providers.gradleProperty("NOTIFYBRIDGE_KEY_PASSWORD").orNull
+                storePassword = providers.gradleProperty("TELLORA_STORE_PASSWORD").orNull
+                keyAlias = providers.gradleProperty("TELLORA_KEY_ALIAS").orNull
+                keyPassword = providers.gradleProperty("TELLORA_KEY_PASSWORD").orNull
             }
         }
     }
@@ -42,7 +42,7 @@ android {
             optimization {
                 enable = false
             }
-            if (providers.gradleProperty("NOTIFYBRIDGE_KEYSTORE").isPresent) {
+            if (providers.gradleProperty("TELLORA_KEYSTORE").isPresent) {
                 signingConfig = signingConfigs.getByName("release")
             }
         }
