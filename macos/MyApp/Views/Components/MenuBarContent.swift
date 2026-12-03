@@ -23,6 +23,11 @@ struct MenuBarContent: View {
                         if let status = connection.phoneStatus {
                             Text("·")
                             BatteryLabel(status: status)
+                            if let network = status.network {
+                                Text("·")
+                                Text(network)
+                                    .fontWeight(.semibold)
+                            }
                         }
                     }
                     .font(.caption)
