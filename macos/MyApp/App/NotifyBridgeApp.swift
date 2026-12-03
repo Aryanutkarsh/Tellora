@@ -15,6 +15,14 @@ struct NotifyBridgeApp: App {
         // Files opened with NotifyBridge are sent, not shown in a new window.
         .handlesExternalEvents(matching: [])
 
+        // The phone's screen, live.
+        Window("Phone Screen", id: "mirror") {
+            MirrorWindow()
+                .environment(connection)
+        }
+        .defaultSize(width: 400, height: 860)
+        .windowResizability(.contentMinSize)
+
         Settings {
             SettingsView()
                 .environment(connection)

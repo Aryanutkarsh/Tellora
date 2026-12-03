@@ -39,6 +39,7 @@ final class ConnectionManager {
     let calls: CallService
     let clipboard: ClipboardService
     let files: FileTransferService
+    let mirror = MirrorService()
 
     // MARK: Timing
 
@@ -95,6 +96,7 @@ final class ConnectionManager {
         notifications.connection = self
         calls.connection = self
         clipboard.connection = self
+        mirror.attach(self)
         calls.onMissedCall = { [weak notifications] call in notifications?.showMissedCall(call) }
     }
 
@@ -269,6 +271,7 @@ final class ConnectionManager {
         calls.phoneDisconnected()
         clipboard.phoneDisconnected()
         files.phoneDisconnected()
+        mirror.phoneDisconnected()
         record(reason)
         log.notice("Session with \(host, privacy: .public) ended: \(reason, privacy: .public)")
         if listener != nil { state = .waitingForPhone }
@@ -285,7 +288,9 @@ final class ConnectionManager {
                 // Binary frames are only valid after authentication (file data).
                 guard let channel = session.channel else { throw ConnectionError.notAuthenticated }
                 let frame = try BinaryFrame.open(data, with: channel)
-                files.handleBinary(header: frame.header, payload: frame.payload)
+                if !mirror.handleFrame(header: frame.header, payload: frame.payload) {
+                    files.handleBinary(header: frame.header, payload: frame.payload)
+                }
                 continue
             }
             lastMessageAt = .now
@@ -421,7 +426,8 @@ final class ConnectionManager {
             } else if !notifications.handle(type: header.type, raw: raw),
                !calls.handle(type: header.type, raw: raw),
                !clipboard.handle(type: header.type, raw: raw),
-               !files.handle(type: header.type, raw: raw) {
+               !files.handle(type: header.type, raw: raw),
+               !mirror.handle(type: header.type, raw: raw) {
                 log.info("Unhandled message type \(header.type, privacy: .public)")
             }
         default:

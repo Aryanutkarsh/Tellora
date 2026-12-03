@@ -131,7 +131,10 @@ private struct PhoneCard: View {
 
             if connection.state.isConnected, let status = connection.phoneStatus {
                 VStack(alignment: .trailing, spacing: 8) {
-                    RingButton()
+                    HStack(spacing: 6) {
+                        MirrorButton()
+                        RingButton()
+                    }
                     BatteryGauge(level: status.battery, charging: status.charging)
                     if let network = status.network {
                         Text(network)
@@ -172,6 +175,23 @@ private struct PhoneCard: View {
         case .idle:
             return "Stopped. Restart it in Settings."
         }
+    }
+}
+
+/// Opens the "Phone Screen" window.
+struct MirrorButton: View {
+    @Environment(\.openWindow) private var openWindow
+
+    var body: some View {
+        Button {
+            NSApp.activate()
+            openWindow(id: "mirror")
+        } label: {
+            Label("Mirror Screen", systemImage: "rectangle.on.rectangle")
+        }
+        .controlSize(.small)
+        .buttonStyle(.bordered)
+        .help("Show the phone's screen in a window")
     }
 }
 

@@ -423,6 +423,24 @@ Binary frames before authentication close the connection.
   permission; partial files in the app cache). Name clashes get " (2)" etc.
   on the Mac and MediaStore's own renaming on the phone.
 
+## Screen mirroring (sealed, view only)
+
+The Mac asks; the phone shows Android's screen-capture consent (every time),
+then streams its screen as H.264 in binary frames.
+
+| Type | Direction | Payload |
+|---|---|---|
+| `mirror_start` | Mac → phone | `{maxSize, bitrate, fps}`: long side in pixels, bits/s, frames/s |
+| `mirror_stop` | Mac → phone | `{}` |
+| `mirror_keyframe` | Mac → phone | `{}`: send a key frame now (after a decode error) |
+| `mirror_state` | phone → Mac | `{state, width?, height?, message?}`; state is `asking`, `active`, `stopped`, `denied` or `error` |
+
+Video goes in binary frames (same format as file data) with the header
+`{"type":"mirror_frame","key":bool,"pts":µs,"w":int,"h":int}` and an H.264
+Annex B payload. Key frames start with the SPS and PPS. Width and height change
+when the phone rotates. When the network falls behind, the phone drops frames
+until the next key frame instead of queueing delay.
+
 ## Planned message types (not implemented)
 
 These names are reserved. Their schemas will be added here as each feature
