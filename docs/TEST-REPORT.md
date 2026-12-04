@@ -347,3 +347,98 @@ advertise `clipboard_image` in `hello.capabilities`; images go only to a side th
 Cleanup: `tt-img206-file.bin` deleted from the phone (MediaStore and `rm`) and from `~/Downloads`; the `tt-` images in
 the scratch dir were deleted. The Mac clipboard was restored (SHA-1 matches the saved copy); it is 200,000 UTF-16 units,
 so it also synced to the phone as text. The phone's Wi-Fi is on.
+
+## Remote control (2.1.0)
+
+Phone 2.1.0 (versionCode 19, release-signed, R8 on) installed with `adb install -r`; Mac 2.1.0 quit gracefully,
+copied over `/Applications/Tellora.app` with `ditto`, reopened, `pbs -update`. Pairing survived both updates
+(Mac log `Authenticated … (samsung SM-S921E)` right after each install). Tested 2026-12-04 on the S24 (Android 17,
+SDK 37). The Mac was driven through `tellora-mac://` debug URLs (`defaults … DebugURLs -bool YES`, removed afterwards)
+because I can't click; they call the same code as the buttons.
+
+### How to use it
+
+1. On the phone, turn on **USB debugging** (Settings → Developer options) once.
+2. Plug the phone into the Mac with USB.
+3. In Tellora on the Mac, click **Start Remote Control** (Overview phone card, or the Phone Screen window). The status
+   reads "Plug in your phone with USB", "Allow USB debugging on the phone" or "Starting…".
+4. The first time, the phone asks **"Allow USB debugging?"** for Tellora's own adb key (different from Android
+   Studio's): tap **Allow** (tick "Always allow from this computer").
+5. "Ready, you can unplug the cable": unplug it. **Mirror Screen** now starts with no "Start recording or casting?"
+   dialog, and the window takes the mouse (click/drag = touch, right click = Back), the trackpad / wheel (scroll) and the
+   keyboard (typing, ⌘V pastes the Mac clipboard, Esc = Back), plus Back / Home / Recents / Volume / Power buttons.
+6. **Phone ⇄ Desktop** in the window's toolbar switches to a separate DeX-style desktop; resize the window to resize it.
+7. Remote control lasts until the phone restarts (then the button comes back). Repeat from step 2.
+
+### Phase A: helper, mirroring without consent, input
+
+| Test | Result | Evidence |
+|---|---|---|
+| Start Remote Control through the **bundled, sandboxed adb** | **Pass** | With no other adb server running: Mac `adb devices: <serial> unauthorized` → (Allow tapped on the phone) → `<serial> device` 4 s later → `Started the helper on <serial> port 28074`. adb's key is in the container (`~/Library/Containers/com.tellora.mac/Data/.android/adbkey`). |
+| Helper process | **Pass** | `shell 8677 1 … app_process / com.tellora.android.helper.Helper …` (parent 1: detached), logcat `Helper 2 listening on 127.0.0.1:23079 (pid …, uid 2000, SDK 37)`. Phone app: `Connected to the remote-control helper (pid …, desktop true)`; Mac `Phone helper state: ready`. |
+| Wrong token | **Pass** | A client with a random token: helper `Rejected a client: wrong proof`, connection closed before anything else. |
+| Mirroring with no consent dialog | **Pass** | Helper `Mirroring display 0 (1080x2340) at 736x1600`; Mac `Mirroring active: 736x1600, source helper, mode phone`; `adb logcat \| grep -i MirrorConsent`: nothing. |
+| Frames reach the Mac / frame rate | **Pass** | Mac `Mirror frames: 53.9 fps, 9456 kbit/s, 736x1600` and `38.1 fps, 5836 kbit/s` while the screen was in use; 2–9 fps when still (the encoder repeats the last frame every 250 ms). |
+| Input → next frame (Mac send → Mac receipt) | **Pass** | 14 samples: 4, 7, 12, 33, 45, 49, 60, 60, 63, 96, 112, 121, 126, 161 ms (one 303 ms); median about 60 ms. This includes the phone's render and encode; it measures the first frame after the input, which may not yet show the result. |
+| Touch / Back on the lock screen | **Pass** | `wake`: `mWakefulness` Dozing → Awake. Swipe up: the PIN bouncer opened (a secure window, so it's black in captures). Back: lock screen again. |
+| Home / Recents / Back (unlocked) | **Pass** | `mCurrentFocus`: Recents → `com.android.quickstep.RecentsActivity`; Home → `…launcher.activities.LauncherActivity`; Recents then Back → `LauncherActivity`. (One Recents press was ignored while the launcher was busy; repeated, it worked.) |
+| Helper survives unplugging USB (simulated with `adb kill-server`) | **Pass** | No adb server running; over the Tellora link only: stop/start mirroring → `Mirroring active … source helper`; Recents and Home → frames 96 ms and 121 ms later. |
+| Helper survives app restarts | **Pass** | After `adb install -r` of the app the new process found it again: `Connected to the remote-control helper (pid 30890 …)` with the old pid. |
+| Helper gone → button back | **Pass** | `pkill` of the helper: Mac `Phone helper state: gone` (phase back to idle, so Start Remote Control shows). Started again from the Mac: `connecting` → `ready`. An older helper version after an app update: phone `The remote-control helper is version 1, this app needs 2` → `gone` with "Tellora was updated. Start remote control again." |
+| Older peers | **Pass** | Mac 2.0.5 with phone 2.1.0: `Unhandled message type mirror_helper_state`, nothing else. Nothing is sent to a phone without `remote_control`; the Windows app never sees the new messages. |
+| Crashes | **Pass** | `adb logcat -b crash`: nothing from Tellora. (A helper crash during development, `KeyguardManager` → "ApplicationSharedMemory not initialized" on Android 17, was fixed by asking the window manager binder directly, and commands can no longer end the helper.) |
+
+Bugs found and fixed while testing:
+- **App Nap stalled mirroring:** with no Tellora window visible, the Mac was throttled (`AppNap adapter assertion`,
+  TCP switched to background), decoding fell behind and the phone dropped the link (`The computer stopped answering`),
+  then took minutes to reconnect. The Mac now holds a latency-critical activity while mirroring, and drops frames its
+  display layer can't take until the next key frame.
+- **Start race:** the app connected before the helper's runtime was listening (`ECONNREFUSED`, then `gone`). It now
+  retries for up to 10 s after `mirror_helper`.
+
+### Phase B: desktop mode
+
+| Test | Result | Evidence |
+|---|---|---|
+| Desktop display created | **Pass** | `cmd display get-displays`: `"Tellora Desktop", displayId 13 … FLAG_PRESENTATION, FLAG_SHOULD_SHOW_SYSTEM_DECORATIONS, FLAG_TRUSTED, FLAG_OWN_DISPLAY_GROUP, FLAG_ALWAYS_UNLOCKED, FLAG_TOUCH_FEEDBACK_DISABLED, FLAG_OWN_FOCUS, real 1920 x 1200 … density 240`. |
+| DeX-style desktop | **Pass** | `Display 13 windowing: display windowing mode=freeform`; home is `com.sec.android.app.launcher/com.honeyspace.dexservice.SecondaryLauncher`, which draws a DeX taskbar (Recents/Home/Back, search, app drawer, pinned apps, status icons, clock) once the display is freeform. Works while the phone is locked (always-unlocked display). |
+| Apps on it | **Pass** | Tapping Calendar on the desktop → `Task{… com.samsung.android.calendar … mode=freeform}` and focus `com.samsung.android.calendar/…MainActivity` on display 13; `am start --display` of Clock → a freeform window. |
+| Stream to the Mac | **Pass** | `Mirroring active: 1920x1200, source helper, mode desktop`. |
+| Input on it | **Pass** | Display 13 focus: Back → `SecondaryLauncher`; Recents → `com.android.quickstep.RecentsActivity`; Home → `SecondaryLauncher`. Display 0 was not affected. |
+| Resize | **Pass** | `resize?w=1000&h=700` → `Desktop display resized to 1488x1040/240, video 1488x1040`; the taskbar and icons re-laid out. |
+| Switch back to Phone | **Pass** | `Capture stopped` → `Mirroring display 0`; the desktop display is gone from `get-displays` (apps on it are closed with it). |
+| Global settings | **Unchanged** | `force_desktop_mode_on_external_displays=0`, `enable_freeform_support=0`, `dex_on_external_display=0`, as before. |
+
+**DeX investigation:**
+- There is no separate DeX service on One UI 9 (`service list` has no `desktopmode`); DeX lives in the launcher
+  (`com.honeyspace.dexservice`: `DesktopModeTile` for Wireless DeX, `SecondaryLauncher` for other displays).
+- The Wireless DeX tile starts a Wi-Fi Display (Miracast) session to a TV or monitor; it can't be pointed at an app's
+  virtual display. `dex_on_external_display` concerns HDMI displays, and our display is `type VIRTUAL`.
+- WMShell's desktop windowing has commands (`wm shell desktopmode …`), but `canCreateDesk` answers "Not implemented"
+  on this build, and enabling it globally (`enable_freeform_support`, `force_desktop_mode_on_external_displays`,
+  `persist.wm.debug.desktop_experience_devopts`) would change system settings and likely need a reboot. Not done.
+- What works without any of that: `cmd window set-display-windowing-mode -d <id> 5` (freeform) on our own display.
+  Samsung's `SecondaryLauncher` then becomes a DeX-style desktop with a taskbar, and apps open in resizable windows.
+  This is per display, needs no reboot, changes no global setting, and disappears with the display.
+
+### Builds and checks
+
+- Android lint: 0 errors (48 warnings). JVM unit tests: 61 passed, 0 failed (19 new: `HelperProtocolTest` 11, with
+  HMAC vectors computed independently in Python, token/port parsing and framing; `RemoteInputTest` 8, input parsing,
+  clamping and video-to-display coordinate mapping).
+- Mac: builds with no warnings; `codesign --verify --deep --strict` passes; `Contents/Helpers/adb` is signed with
+  `app-sandbox` + `inherit`, the app has `device.usb`, `network.client`, `network.server`. **The App Sandbox stays on.**
+- `dist/`: `Tellora-2.1.0-macOS.zip`, `Tellora-2.1.0-Android.apk`, `Tellora-2.0.2-Windows.zip`.
+
+**Not verified:** a real cable unplug (simulated with `adb kill-server`); the Mac window's mouse, keyboard and toolbar
+by hand (the same messages were sent through the debug URLs, and someone did click in the window during the test:
+the Mac logged real input and the phone reacted); a phone restart (the helper then has to be started again);
+the Phone ⇄ Desktop toolbar switch itself (the same `mirror_start` with `mode: "desktop"` was tested).
+
+**Known limits:** secure windows (the PIN bouncer, banking apps) are black on the Mac, as with any capture without
+MediaProjection's secure flag; the desktop display's apps close when you switch back to Phone; one adb key per Mac
+user is stored in Tellora's container, so the phone asks once.
+
+Cleanup: no files were left on the phone (`/data/local/tmp/tt-helper.apk` and its log deleted); the `tt-` files in
+the scratch dir were deleted; the `DebugURLs` default was removed. The phone's Wi-Fi is on and its global settings
+are as they were.
