@@ -5,6 +5,7 @@ import SwiftUI
 struct SettingsView: View {
     @Environment(ConnectionManager.self) private var connection
     @AppStorage("showMenuBarExtra") private var showMenuBarExtra = true
+    @AppStorage(MirrorService.Quality.defaultsKey) private var mirrorQuality: MirrorService.Quality = .smooth
     @State private var launchAtLogin = SMAppService.mainApp.status == .enabled
     @State private var launchError: String?
     @State private var macAddress = NetworkInfo.primaryIPv4()
@@ -57,6 +58,17 @@ struct SettingsView: View {
 
             Section("Clipboard") {
                 Toggle("Send Mac clipboard to phone automatically", isOn: $clipboard.autoSend)
+            }
+
+            Section("Remote Control") {
+                Picker("Quality", selection: $mirrorQuality) {
+                    ForEach(MirrorService.Quality.allCases) { Text($0.title).tag($0) }
+                }
+                .pickerStyle(.segmented)
+                .onChange(of: mirrorQuality) { _, _ in connection.mirror.qualityChanged() }
+                Text("Smooth: less delay and fewer stalls on a busy network. Sharp: a sharper picture, more data. Applies to the phone's screen and the desktop.")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
             }
 
             Section("File Transfer") {

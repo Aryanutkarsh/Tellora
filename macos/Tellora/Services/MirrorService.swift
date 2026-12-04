@@ -17,6 +17,32 @@ nonisolated struct MirrorStartPayload: Codable, Sendable {
     var width: Int? = nil
     var height: Int? = nil
     var dpi: Int? = nil
+    /// Number the frames and expect `mirror_ack` (flow control, Mac 2.1.2+).
+    var ack: Bool? = true
+    /// Latency measurement: the phone stamps its stage times into frame headers.
+    var timing: Bool? = nil
+    // Encoder settings for measuring (helper only); the phone's automatic choice when absent.
+    var keyFrameInterval: Double? = nil
+    var intraRefresh: Int? = nil
+    var bitrateMode: String? = nil
+
+    /// Debug: `defaults write com.tellora.mac MirrorDebugStart -dict maxSize 1280 bitrate 6000000 …`.
+    mutating func applyDebugOverrides() {
+        guard let d = UserDefaults.standard.dictionary(forKey: "MirrorDebugStart") else { return }
+        func int(_ k: String) -> Int? { (d[k] as? NSNumber)?.intValue ?? (d[k] as? String).flatMap(Int.init) }
+        if let v = int("maxSize") { maxSize = v }
+        if let v = int("bitrate") { bitrate = v }
+        if let v = int("fps") { fps = v }
+        if let v = (d["keyFrameInterval"] as? NSNumber)?.doubleValue ?? (d["keyFrameInterval"] as? String).flatMap(Double.init) { keyFrameInterval = v }
+        if let v = int("intraRefresh") { intraRefresh = v }
+        if let v = d["bitrateMode"] as? String { bitrateMode = v }
+    }
+}
+
+/// `mirror_clock`: latency measurement, Mac → phone `{n}`, answered at once with `{n, t}` (phone µs).
+nonisolated struct MirrorClockPayload: Codable, Sendable {
+    let n: Int
+    var t: Int64? = nil
 }
 
 /// `mirror_resize`: Mac → phone, desktop mode: the window changed size.
@@ -38,6 +64,8 @@ nonisolated struct MirrorInputPayload: Codable, Sendable, Equatable {
     var code: Int? = nil
     var meta: Int? = nil
     var text: String? = nil
+    /// Latency measurement: the phone tags the first changed frame after this input.
+    var id: Int? = nil
 
     static func touch(_ action: String, _ point: CGPoint) -> Self {
         MirrorInputPayload(kind: "touch", action: action, x: Double(point.x), y: Double(point.y))
@@ -107,6 +135,19 @@ nonisolated struct MirrorFrameHeader: Codable, Sendable {
     let pts: Int64?
     let w: Int?
     let h: Int?
+    // Latency measurement (`mirror_start.timing`), phone µs: frame number, captured,
+    // encoded, received by the app, handed to the WebSocket; for the first changed
+    // frame after a tagged input: its id, when the app got it, when it was injected.
+    var n: Int? = nil
+    var tc: Int64? = nil
+    var te: Int64? = nil
+    var ta: Int64? = nil
+    var tw: Int64? = nil
+    var `in`: Int? = nil
+    /// The phone's send number, for `mirror_ack` (phone 2.1.1+, when asked with `mirror_start.ack`).
+    var sn: Int64? = nil
+    var ar: Int64? = nil
+    var ij: Int64? = nil
 }
 
 nonisolated enum MirrorMessage {
@@ -117,6 +158,13 @@ nonisolated enum MirrorMessage {
     static let frame = "mirror_frame"
     static let input = "mirror_input"
     static let resize = "mirror_resize"
+    static let clock = "mirror_clock"
+    static let ack = "mirror_ack"
+}
+
+/// `mirror_ack`: Mac → phone, every frame up to `sn` arrived.
+nonisolated struct MirrorAckPayload: Codable, Sendable {
+    let sn: Int64
 }
 
 // MARK: - Service
@@ -136,7 +184,32 @@ final class MirrorService {
         case phone, desktop
     }
 
-    private(set) var state: State = .idle
+    /// Picture quality: Smooth (the default) trades sharpness for less delay
+    /// and fewer stalls on a busy network.
+    enum Quality: String, CaseIterable, Identifiable {
+        case smooth, sharp
+        var id: String { rawValue }
+        var title: String { self == .smooth ? "Smooth" : "Sharp" }
+
+        /// Long side in pixels and bits per second, for the phone's screen or a desktop.
+        func encoding(desktop: Bool) -> (maxSize: Int, bitrate: Int) {
+            switch (self, desktop) {
+            case (.smooth, false): (1280, 6_000_000)
+            case (.sharp, false): (1920, 12_000_000)
+            case (.smooth, true): (1920, 10_000_000)
+            case (.sharp, true): (2560, 16_000_000)
+            }
+        }
+
+        static let defaultsKey = "MirrorQuality"
+        static var current: Quality {
+            UserDefaults.standard.string(forKey: defaultsKey).flatMap(Quality.init(rawValue:)) ?? .smooth
+        }
+    }
+
+    private(set) var state: State = .idle {
+        didSet { sink.setAccepting(state == .active || state == .asking) }
+    }
     /// The video size, for the window's shape.
     private(set) var videoSize: CGSize?
     /// What's being shown: the phone's screen, or the desktop display.
@@ -144,13 +217,13 @@ final class MirrorService {
     /// True when the phone mirrors through its remote-control helper (input works).
     private(set) var remoteControl = false
 
-    @ObservationIgnored let renderer = H264Renderer()
+    /// The video path (off the main thread).
+    @ObservationIgnored let sink = MirrorFrameSink()
+    var renderer: H264Renderer { sink.renderer }
     @ObservationIgnored private weak var connection: ConnectionManager?
     @ObservationIgnored private var lastKeyFrameRequest = Date.distantPast
     @ObservationIgnored private let log = Logger(subsystem: "com.tellora.mac", category: "mirror")
 
-    // Input goes out one message at a time, in order.
-    @ObservationIgnored private var inputContinuation: AsyncStream<MirrorInputPayload>.Continuation?
     @ObservationIgnored private var lastMoveSent = Date.distantPast
     @ObservationIgnored private var pendingMove: MirrorInputPayload?
 
@@ -160,6 +233,14 @@ final class MirrorService {
     @ObservationIgnored private var statsBytes = 0
     /// When the last input went out, to log how long until the next frame (latency).
     @ObservationIgnored private var inputSentAt: Date?
+    @ObservationIgnored private var pendingAck: Int64?
+    /// Desktop mode: the window's size, to restart at the same size.
+    @ObservationIgnored private var desktopPoints: CGSize?
+    @ObservationIgnored private var moveFlushScheduled = false
+    @ObservationIgnored private var activeQuality: Quality?
+    @ObservationIgnored private var ackScheduled = false
+    /// Latency measurement, while the `MirrorTiming` default is on.
+    @ObservationIgnored private var timing: MirrorTiming?
     /// Keeps App Nap from throttling the app while video is coming in (it stalls
     /// decoding and the heartbeat until the phone gives up on the connection).
     @ObservationIgnored private var activity: NSObjectProtocol?
@@ -176,14 +257,7 @@ final class MirrorService {
 
     func attach(_ connection: ConnectionManager) {
         self.connection = connection
-        let (stream, continuation) = AsyncStream.makeStream(of: MirrorInputPayload.self, bufferingPolicy: .bufferingNewest(256))
-        inputContinuation = continuation
-        Task { [weak self] in
-            for await input in stream {
-                guard let connection = self?.connection else { continue }
-                try? await connection.sendToPhone(MirrorMessage.input, input)
-            }
-        }
+        sink.onArrival { [weak self] in self?.arrived($0) }
     }
 
     /// Desktop display size for a window of [points]: 1.5 pixels per point at 240 dpi,
@@ -192,6 +266,12 @@ final class MirrorService {
         let w = Int((points.width * 1.5).rounded()) / 2 * 2
         let h = Int((points.height * 1.5).rounded()) / 2 * 2
         return (min(max(w, 640), 3840), min(max(h, 480), 2160), 240)
+    }
+
+    /// Applies a new quality: restarts the stream if it's showing.
+    func qualityChanged() {
+        guard state == .active || state == .asking, Quality.current != activeQuality else { return }
+        start(mode: mode, desktopPoints: desktopPoints)
     }
 
     func start(mode: Mode = .phone, desktopPoints: CGSize? = nil) {
@@ -205,15 +285,27 @@ final class MirrorService {
         renderer.reset()
         var payload = MirrorStartPayload()
         if connection.remote.helperReady { payload.mode = mode.rawValue }
+        let quality = Quality.current
+        activeQuality = quality
+        (payload.maxSize, payload.bitrate) = quality.encoding(desktop: mode == .desktop)
         if mode == .desktop {
-            let size = Self.desktopPixels(for: desktopPoints ?? CGSize(width: 1280, height: 800))
-            payload.maxSize = 2560
-            payload.bitrate = 12_000_000
+            let points = desktopPoints ?? self.desktopPoints ?? CGSize(width: 1280, height: 800)
+            self.desktopPoints = points
+            let size = Self.desktopPixels(for: points)
             payload.width = size.width
             payload.height = size.height
             payload.dpi = size.dpi
         }
-        log.info("Starting mirroring (\(mode.rawValue, privacy: .public), helper \(connection.remote.helperReady))")
+        if UserDefaults.standard.bool(forKey: "DebugURLs") { payload.applyDebugOverrides() }
+        if MirrorTiming.enabled {
+            payload.timing = true
+            let timing = self.timing ?? MirrorTiming()
+            self.timing = timing
+            timing.begin(renderer: renderer) { [weak connection] n in
+                Task { try? await connection?.sendToPhone(MirrorMessage.clock, MirrorClockPayload(n: n)) }
+            }
+        }
+        log.info("Starting mirroring (\(mode.rawValue, privacy: .public), \(quality.rawValue, privacy: .public), helper \(connection.remote.helperReady))")
         Task {
             do {
                 try await connection.sendToPhone(MirrorMessage.start, payload)
@@ -226,33 +318,58 @@ final class MirrorService {
     /// Desktop mode: the window settled on a new size.
     func resizeDesktop(points: CGSize) {
         guard mode == .desktop, state == .active, let connection else { return }
+        desktopPoints = points
         let size = Self.desktopPixels(for: points)
         log.info("Resizing the desktop to \(size.width)x\(size.height)")
         Task { try? await connection.sendToPhone(MirrorMessage.resize, MirrorResizePayload(width: size.width, height: size.height, dpi: size.dpi)) }
     }
 
-    /// Sends input to the phone (remote control). Finger moves are limited to about 120 a second.
+    /// Sends input to the phone (remote control) at once, in order. Finger
+    /// moves are limited to about 120 a second; the last one always goes out.
     func send(_ input: MirrorInputPayload) {
         guard remoteControl || input.kind != "touch" else { return }
         if input.kind == "touch", input.action == "move" {
-            if Date.now.timeIntervalSince(lastMoveSent) < 0.008 {
+            let wait = 0.008 - Date.now.timeIntervalSince(lastMoveSent)
+            if wait > 0 {
                 pendingMove = input
+                scheduleMoveFlush(after: wait)
                 return
             }
             lastMoveSent = .now
         } else if input.kind == "touch", let move = pendingMove {
             // Don't lose the last position before the finger lifts.
-            inputContinuation?.yield(move)
+            transmit(move)
         }
         pendingMove = nil
         if input.kind != "touch" || input.action != "move" { inputSentAt = .now }
-        inputContinuation?.yield(input)
+        transmit(input)
+    }
+
+    private func scheduleMoveFlush(after wait: TimeInterval) {
+        guard !moveFlushScheduled else { return }
+        moveFlushScheduled = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .seconds(wait))
+            guard let self else { return }
+            self.moveFlushScheduled = false
+            guard let move = self.pendingMove else { return }
+            self.pendingMove = nil
+            self.lastMoveSent = .now
+            self.transmit(move)
+        }
+    }
+
+    private func transmit(_ input: MirrorInputPayload) {
+        var input = input
+        if let timing, input.action != "move" { input.id = timing.tagInput() }
+        connection?.sendToPhoneNow(MirrorMessage.input, input)
+        if let id = input.id { timing?.inputSent(id: id) }
     }
 
     /// Sends input regardless of the current state (debug URLs).
     func sendDebugInput(_ input: MirrorInputPayload) {
         inputSentAt = .now
-        inputContinuation?.yield(input)
+        transmit(input)
     }
 
     func stop() {
@@ -262,6 +379,8 @@ final class MirrorService {
         remoteControl = false
         holdActivity(false)
         renderer.reset()
+        timing?.end()
+        timing = nil
         guard let connection, connection.state.isConnected else { return }
         Task { try? await connection.sendToPhone(MirrorMessage.stop, EmptyPayload()) }
     }
@@ -275,6 +394,12 @@ final class MirrorService {
 
     /// Handles `mirror_state`. Returns false for other message types.
     func handle(type: String, raw: String) -> Bool {
+        if type == MirrorMessage.clock {
+            if let reply = try? MessageCodec.payload(MirrorClockPayload.self, from: raw), let t = reply.t {
+                timing?.clockReply(n: reply.n, phoneUs: t, receivedAt: connection?.lastReceivedAt ?? MonoClock.now())
+            }
+            return true
+        }
         guard type == MirrorMessage.state else { return false }
         guard let payload = try? MessageCodec.payload(MirrorStatePayload.self, from: raw) else { return true }
         switch payload.state {
@@ -301,21 +426,35 @@ final class MirrorService {
         return true
     }
 
-    /// Handles a `mirror_frame` binary frame. Returns false for other frames.
-    func handleFrame(header: Data, payload: Data) -> Bool {
-        guard let frame = try? JSONDecoder().decode(MirrorFrameHeader.self, from: header),
-              frame.type == MirrorMessage.frame else { return false }
-        guard state == .active || state == .asking else { return true }
+    /// A `mirror_frame` went to the decoder (or was ignored); on the main thread.
+    private func arrived(_ a: MirrorFrameSink.Arrival) {
+        if let sn = a.header.sn { acknowledge(sn) }
+        guard a.accepted else { return }
         if state == .asking { state = .active }
-        if let w = frame.w, let h = frame.h {
+        if let w = a.header.w, let h = a.header.h {
             let size = CGSize(width: w, height: h)
             if videoSize != size { videoSize = size }
         }
-        if !renderer.enqueue(annexB: payload, pts: frame.pts ?? 0) {
-            requestKeyFrame()
+        if !a.shown { requestKeyFrame() }
+        countFrame(bytes: a.bytes, key: a.header.key == true)
+        timing?.frame(a.header, bytes: a.bytes, received: a.times.received, handled: a.times.handled,
+                      decrypted: a.times.decrypted, enqueued: a.enqueued, shown: a.shown)
+    }
+
+    /// `mirror_ack`: tells the phone which frames arrived, so it can keep the
+    /// amount on the way small. Coalesced: at most one every 8 ms.
+    private func acknowledge(_ sn: Int64) {
+        pendingAck = sn
+        guard !ackScheduled, let connection else { return }
+        ackScheduled = true
+        Task { [weak self] in
+            try? await Task.sleep(for: .milliseconds(8))
+            guard let self else { return }
+            self.ackScheduled = false
+            guard let sn = self.pendingAck else { return }
+            self.pendingAck = nil
+            try? await connection.sendToPhone(MirrorMessage.ack, MirrorAckPayload(sn: sn))
         }
-        countFrame(bytes: payload.count, key: frame.key == true)
-        return true
     }
 
     private func countFrame(bytes: Int, key: Bool) {
@@ -343,31 +482,101 @@ final class MirrorService {
     }
 }
 
+// MARK: - Video path
+
+/// When a binary frame arrived ([MonoClock]): delivered by the network, picked
+/// up by the receive pump, decrypted.
+nonisolated struct ArrivalTimes: Sendable {
+    let received: Double
+    let handled: Double
+    let decrypted: Double
+}
+
+/// Video off the main thread: the receive pump hands each decrypted
+/// `mirror_frame` here and it goes straight to the decoder. The main thread
+/// hears about it afterwards (state, window shape, statistics, acks), so a busy
+/// main thread can't hold frames back.
+nonisolated final class MirrorFrameSink: @unchecked Sendable {
+    struct Arrival: Sendable {
+        let header: MirrorFrameHeader
+        let bytes: Int
+        let times: ArrivalTimes
+        let enqueued: Double
+        /// False while not mirroring (the frame was ignored).
+        let accepted: Bool
+        /// False if the decoder couldn't take it (a key frame is needed).
+        let shown: Bool
+    }
+
+    let renderer: H264Renderer
+    private let lock = NSLock()
+    private var accepting = false
+
+    @MainActor init() {
+        renderer = H264Renderer()
+    }
+    private var report: (@MainActor @Sendable (Arrival) -> Void)?
+
+    func setAccepting(_ on: Bool) {
+        lock.lock(); accepting = on; lock.unlock()
+    }
+
+    func onArrival(_ report: @escaping @MainActor @Sendable (Arrival) -> Void) {
+        lock.lock(); self.report = report; lock.unlock()
+    }
+
+    /// Takes a binary frame if it's `mirror_frame`; returns false for other frames.
+    func take(header: Data, payload: Data, times: ArrivalTimes) -> Bool {
+        guard let frame = try? JSONDecoder().decode(MirrorFrameHeader.self, from: header),
+              frame.type == MirrorMessage.frame else { return false }
+        lock.lock()
+        let accepted = accepting
+        let report = report
+        lock.unlock()
+        let shown = accepted && renderer.enqueue(annexB: payload, pts: frame.pts ?? 0)
+        let arrival = Arrival(header: frame, bytes: payload.count, times: times, enqueued: MonoClock.now(),
+                              accepted: accepted, shown: shown)
+        DispatchQueue.main.async { MainActor.assumeIsolated { report?(arrival) } }
+        return true
+    }
+}
+
 // MARK: - Decoding and display
 
 /// Turns H.264 Annex B frames into sample buffers for a hardware-decoding display layer.
-final class H264Renderer {
-    let layer = AVSampleBufferDisplayLayer()
+/// Frames come from the receive pump's thread ([MirrorFrameSink]); `reset` from the
+/// main thread. A lock keeps the two apart.
+nonisolated final class H264Renderer: @unchecked Sendable {
+    let layer: AVSampleBufferDisplayLayer
+    /// The layer's renderer: unlike the layer, usable from any thread.
+    let video: AVSampleBufferVideoRenderer
+    private let lock = NSLock()
     private var format: CMVideoFormatDescription?
     private var sps: Data?
     private var pps: Data?
     /// A frame was dropped; skip to the next key frame.
     private var needsKeyFrame = false
 
-    init() {
+    @MainActor init() {
+        layer = AVSampleBufferDisplayLayer()
         layer.videoGravity = .resizeAspect
         layer.backgroundColor = CGColor.black
+        video = layer.sampleBufferRenderer
     }
 
     func reset() {
+        lock.lock()
         format = nil
         sps = nil
         pps = nil
         needsKeyFrame = false
+        lock.unlock()
         flush()
     }
 
     /// Returns false when the frame couldn't be shown (a key frame is needed).
+    /// The lock only covers this object's own state, never a call into
+    /// AVFoundation, so the main thread can't end up waiting on the decoder.
     func enqueue(annexB: Data, pts: Int64) -> Bool {
         var units: [Data] = []
         var newSPS: Data?
@@ -380,24 +589,28 @@ final class H264Renderer {
             default: units.append(nal)
             }
         }
+        let isKey = units.contains { ($0.first ?? 0) & 0x1F == 5 }
+        // While the layer can't take more (not on screen, or behind), drop frames
+        // rather than queue them, then restart at a key frame.
+        let ready = isReadyForMoreMediaData
+        lock.lock()
         if let newSPS, let newPPS, newSPS != sps || newPPS != pps {
             sps = newSPS
             pps = newPPS
             format = Self.makeFormat(sps: newSPS, pps: newPPS)
         }
+        let format = format
+        var take = format != nil && !units.isEmpty
+        if take, !ready {
+            needsKeyFrame = true
+            take = false
+        } else if take, needsKeyFrame {
+            if isKey { needsKeyFrame = false } else { take = false }
+        }
+        lock.unlock()
         guard let format else { return false }
         guard !units.isEmpty else { return true }
-        // While the layer can't take more (not on screen, or behind), drop frames
-        // rather than queue them, then restart at a key frame.
-        let isKey = units.contains { ($0.first ?? 0) & 0x1F == 5 }
-        if !isReadyForMoreMediaData {
-            needsKeyFrame = true
-            return false
-        }
-        if needsKeyFrame {
-            guard isKey else { return false }
-            needsKeyFrame = false
-        }
+        guard take else { return false }
 
         // AVCC: each NAL unit with a 4-byte big-endian length.
         var avcc = Data(capacity: annexB.count + units.count * 4)
@@ -412,30 +625,16 @@ final class H264Renderer {
             flush()
             return false
         }
-        if #available(macOS 15.0, *) {
-            layer.sampleBufferRenderer.enqueue(sample)
-        } else {
-            layer.enqueue(sample)
-        }
+        video.enqueue(sample)
         return true
     }
 
-    private var isReadyForMoreMediaData: Bool {
-        if #available(macOS 15.0, *) { return layer.sampleBufferRenderer.isReadyForMoreMediaData }
-        return layer.isReadyForMoreMediaData
-    }
+    private var isReadyForMoreMediaData: Bool { video.isReadyForMoreMediaData }
 
-    private var status: AVQueuedSampleBufferRenderingStatus {
-        if #available(macOS 15.0, *) { return layer.sampleBufferRenderer.status }
-        return layer.status
-    }
+    private var status: AVQueuedSampleBufferRenderingStatus { video.status }
 
     private func flush() {
-        if #available(macOS 15.0, *) {
-            layer.sampleBufferRenderer.flush(removingDisplayedImage: false, completionHandler: nil)
-        } else {
-            layer.flush()
-        }
+        video.flush(removingDisplayedImage: false, completionHandler: nil)
     }
 
     /// Splits Annex B data on 00 00 01 / 00 00 00 01 start codes.

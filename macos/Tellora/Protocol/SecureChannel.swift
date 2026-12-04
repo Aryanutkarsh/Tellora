@@ -4,7 +4,11 @@ import Foundation
 /// Authentication proofs and message encryption for protocol v1.
 /// Must match Android's `SecureChannel.kt` byte for byte; see
 /// protocol/PROTOCOL.md, "Security".
-nonisolated final class SecureChannel {
+///
+/// Thread use: sealing (the send counter) happens on the main thread only;
+/// after authentication, opening (the receive counter) happens on the
+/// connection's receive pump only. The two never share state.
+nonisolated final class SecureChannel: @unchecked Sendable {
 
     enum Role { case mac, phone }
 

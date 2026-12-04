@@ -7,6 +7,7 @@ import SwiftUI
 struct MirrorWindow: View {
     @Environment(ConnectionManager.self) private var connection
     @State private var host = VideoHost()
+    @AppStorage(MirrorService.Quality.defaultsKey) private var quality: MirrorService.Quality = .smooth
 
     private var mirror: MirrorService { connection.mirror }
     private var remote: RemoteControlService { connection.remote }
@@ -32,6 +33,7 @@ struct MirrorWindow: View {
             if mirror.state == .idle, connection.state.isConnected { mirror.start() }
         }
         .onDisappear { mirror.stop() }
+        .onChange(of: quality) { _, _ in mirror.qualityChanged() }
         .onChange(of: remote.helperReady) { _, ready in
             // Remote control just became available: switch to it (no consent dialog, input works).
             guard ready, connection.state.isConnected, !mirror.remoteControl else { return }
@@ -44,25 +46,35 @@ struct MirrorWindow: View {
 
     // MARK: Toolbar
 
-    /// Fits a phone-shaped window: Back, Home and Recents stay visible; Volume
-    /// and Power sit in a menu; the display switch is one labelled button, so
-    /// nothing gets squeezed into the overflow menu without a name.
+    /// Fits a phone-shaped window: Back, Home and Recents stay visible; Volume,
+    /// Power and the picture quality sit in a menu; the display switch is one
+    /// labelled button, so nothing gets squeezed into the overflow menu without a name.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if mirror.remoteControl && mirror.state == .active {
+        if mirror.state == .active {
             ToolbarItemGroup(placement: .primaryAction) {
-                keyButton("Back", "chevron.backward", AndroidKey.back)
-                keyButton("Home", "circle", AndroidKey.home)
-                keyButton("Recent Apps", "square.on.square", AndroidKey.appSwitch)
+                if mirror.remoteControl {
+                    keyButton("Back", "chevron.backward", AndroidKey.back)
+                    keyButton("Home", "circle", AndroidKey.home)
+                    keyButton("Recent Apps", "square.on.square", AndroidKey.appSwitch)
+                }
                 Menu {
-                    keyButton("Volume Up", "speaker.plus", AndroidKey.volumeUp)
-                    keyButton("Volume Down", "speaker.minus", AndroidKey.volumeDown)
-                    Divider()
-                    keyButton("Power", "power", AndroidKey.power)
+                    if mirror.remoteControl {
+                        keyButton("Volume Up", "speaker.plus", AndroidKey.volumeUp)
+                        keyButton("Volume Down", "speaker.minus", AndroidKey.volumeDown)
+                        Divider()
+                        keyButton("Power", "power", AndroidKey.power)
+                        Divider()
+                    }
+                    Picker("Quality", selection: $quality) {
+                        Text("Smooth (less delay)").tag(MirrorService.Quality.smooth)
+                        Text("Sharp").tag(MirrorService.Quality.sharp)
+                    }
+                    .pickerStyle(.inline)
                 } label: {
                     Label("More", systemImage: "ellipsis.circle")
                 }
-                .help("Volume and Power")
+                .help(mirror.remoteControl ? "Volume, Power and quality" : "Quality")
             }
         }
         if remote.helperReady && remote.desktopSupported && mirror.state == .active {

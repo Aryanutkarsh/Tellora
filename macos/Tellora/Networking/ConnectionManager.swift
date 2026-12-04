@@ -78,6 +78,8 @@ final class ConnectionManager {
     /// Every open session, including ones not yet authenticated.
     @ObservationIgnored private var sessions: [ObjectIdentifier: Session] = [:]
     @ObservationIgnored private let log = Logger(subsystem: "com.tellora.mac", category: "connection")
+    /// When the network delivered the message being handled ([MonoClock]); for latency measurement.
+    @ObservationIgnored private(set) var lastReceivedAt = 0.0
 
     /// The app's one connection, shared with the app delegate (Finder "Send to Phone").
     static let shared: ConnectionManager = {
@@ -152,7 +154,11 @@ final class ConnectionManager {
             ws.autoReplyPing = true
             ws.maximumMessageSize = 16 * 1024 * 1024
 
-            let parameters = NWParameters.tcp
+            // No Nagle: input is many small messages, and batching them held some
+            // back (95th percentile Mac → phone 62 ms with Nagle, 34 ms without).
+            let tcp = NWProtocolTCP.Options()
+            tcp.noDelay = true
+            let parameters = NWParameters(tls: nil, tcp: tcp)
             parameters.defaultProtocolStack.applicationProtocols.insert(ws, at: 0)
             parameters.allowLocalEndpointReuse = true
 
@@ -294,52 +300,120 @@ final class ConnectionManager {
     }
 
     private func receiveLoop(_ session: Session) async throws {
-        while true {
-            let text: String
-            let received = try await session.connection.receive()
-            // Anything from an authenticated phone proves it's alive. During a
-            // long send our ping can sit behind file data, but the phone's
-            // file_progress acks keep arriving.
-            if session.channel != nil { session.awaitingPongSince = nil }
-            switch received {
-            case .text(let t):
-                text = t
-            case .binary(let data):
-                lastMessageAt = .now
-                // Binary frames are only valid after authentication (clipboard images, mirroring, file data).
-                guard let channel = session.channel else { throw ConnectionError.notAuthenticated }
-                let frame = try BinaryFrame.open(data, with: channel)
-                if !clipboard.handleBinary(header: frame.header, payload: frame.payload),
-                   !mirror.handleFrame(header: frame.header, payload: frame.payload) {
-                    files.handleBinary(header: frame.header, payload: frame.payload)
-                }
-                continue
-            }
+        // Until authenticated: plain `hello` and `auth`, one at a time.
+        while session.channel == nil {
+            let (received, receivedAt) = try await session.connection.receive()
+            lastReceivedAt = receivedAt
+            // Binary frames are only valid after authentication.
+            guard case .text(let text) = received else { throw ConnectionError.notAuthenticated }
             lastMessageAt = .now
-
             let message: IncomingMessage
             do {
                 message = try MessageCodec.decode(text)
             } catch ProtocolError.unsupportedVersion(let v) {
-                try? await sendPlain(.error, ErrorPayload(code: "unsupported_version",
-                                                          message: "Mac supports protocol v\(ProtocolInfo.version)"),
-                                     to: session)
-                throw ProtocolError.unsupportedVersion(v)
+                try await rejectVersion(v, session: session)
+                return
             } catch {
                 log.error("Ignoring message: \(error.localizedDescription, privacy: .public)")
                 continue
             }
+            try await handleBeforeAuth(message, from: session)
+        }
+        try await receiveAuthenticated(session)
+    }
 
-            if let channel = session.channel {
-                // After authentication only sealed messages are accepted.
-                guard case .sealed(let sealed, _) = message else {
-                    throw ConnectionError.unsealedAfterAuth
+    private func rejectVersion(_ v: Int, session: Session) async throws {
+        try? await sendPlain(.error, ErrorPayload(code: "unsupported_version",
+                                                  message: "Mac supports protocol v\(ProtocolInfo.version)"),
+                             to: session)
+        throw ProtocolError.unsupportedVersion(v)
+    }
+
+    /// What the receive pump passes to the main thread, in the order it arrived.
+    private enum Inbound: Sendable {
+        case message(IncomingMessage, receivedAt: Double)
+        /// File data or a clipboard image.
+        case binary(header: Data, payload: Data)
+        /// Video went straight to the decoder; this only says the phone is alive.
+        case alive
+        case unsupportedVersion(Int)
+        case ignored(String)
+    }
+
+    /// After authentication. Frames are received and decrypted off the main
+    /// thread, in arrival order (that is the sequence order the decryption
+    /// checks; only this pump opens frames from now on). Video goes straight
+    /// to the decoder; everything else comes back here, in order.
+    private func receiveAuthenticated(_ session: Session) async throws {
+        guard let channel = session.channel else { throw ConnectionError.notAuthenticated }
+        for try await item in Self.receivePump(session.connection, channel: channel, video: mirror.sink) {
+            // Anything from the phone proves it's alive. During a long send our
+            // ping can sit behind file data, but the phone's acks keep arriving.
+            session.awaitingPongSince = nil
+            switch item {
+            case .message(let message, let receivedAt):
+                lastMessageAt = .now
+                lastReceivedAt = receivedAt
+                try await handleAuthenticated(message, from: session)
+            case .binary(let header, let payload):
+                lastMessageAt = .now
+                if !clipboard.handleBinary(header: header, payload: payload) {
+                    files.handleBinary(header: header, payload: payload)
                 }
-                let inner = try MessageCodec.decode(try channel.open(sealed))
-                try await handleAuthenticated(inner, from: session)
-            } else {
-                try await handleBeforeAuth(message, from: session)
+            case .alive:
+                lastMessageAt = .now
+            case .unsupportedVersion(let v):
+                try await rejectVersion(v, session: session)
+            case .ignored(let reason):
+                log.error("Ignoring message: \(reason, privacy: .public)")
             }
+        }
+    }
+
+    private nonisolated static func receivePump(_ connection: PhoneConnection, channel: SecureChannel,
+                                                video: MirrorFrameSink) -> AsyncThrowingStream<Inbound, Error> {
+        AsyncThrowingStream { continuation in
+            let task = Task.detached(priority: .userInitiated) {
+                var lastAlive = 0.0
+                do {
+                    while !Task.isCancelled {
+                        let (frame, receivedAt) = try await connection.receive()
+                        switch frame {
+                        case .text(let text):
+                            let message: IncomingMessage
+                            do {
+                                message = try MessageCodec.decode(text)
+                            } catch ProtocolError.unsupportedVersion(let v) {
+                                continuation.yield(.unsupportedVersion(v))
+                                continue
+                            } catch {
+                                continuation.yield(.ignored(error.localizedDescription))
+                                continue
+                            }
+                            // After authentication only sealed messages are accepted.
+                            guard case .sealed(let sealed, _) = message else { throw ConnectionError.unsealedAfterAuth }
+                            let inner = try MessageCodec.decode(try channel.open(sealed))
+                            continuation.yield(.message(inner, receivedAt: receivedAt))
+                        case .binary(let data):
+                            let handled = MonoClock.now()
+                            let opened = try BinaryFrame.open(data, with: channel)
+                            let times = ArrivalTimes(received: receivedAt, handled: handled, decrypted: MonoClock.now())
+                            if video.take(header: opened.header, payload: opened.payload, times: times) {
+                                if receivedAt - lastAlive > 0.5 {
+                                    lastAlive = receivedAt
+                                    continuation.yield(.alive)
+                                }
+                            } else {
+                                continuation.yield(.binary(header: opened.header, payload: opened.payload))
+                            }
+                        }
+                    }
+                    continuation.finish()
+                } catch {
+                    continuation.finish(throwing: error)
+                }
+            }
+            continuation.onTermination = { _ in task.cancel() }
         }
     }
 
@@ -536,6 +610,16 @@ final class ConnectionManager {
         }
     }
 
+    /// Seals and queues a message right away, without waiting for it to go out
+    /// (remote-control input: one after another, in order, never held up).
+    /// A failed send ends the session through the receive loop.
+    func sendToPhoneNow<P: Codable & Sendable>(_ type: String, _ payload: P) {
+        guard let session = current, let channel = session.channel,
+              let inner = try? MessageCodec.encode(Envelope(typeName: type, payload: payload)),
+              let outer = try? MessageCodec.encode(Envelope(type: .sealed, payload: try channel.seal(inner))) else { return }
+        session.connection.enqueue(outer) { _ in }
+    }
+
     /// Sends a feature message to the connected phone.
     func sendToPhone<P: Codable & Sendable>(_ type: String, _ payload: P) async throws {
         guard let session = current else { throw ConnectionError.notConnected }
@@ -561,7 +645,7 @@ final class ConnectionManager {
     }
 }
 
-enum ConnectionError: LocalizedError {
+nonisolated enum ConnectionError: LocalizedError {
     case authTimedOut
     case authFailed(String)
     case notAuthenticated

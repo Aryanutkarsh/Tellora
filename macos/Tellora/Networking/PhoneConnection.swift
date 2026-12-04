@@ -64,15 +64,16 @@ nonisolated final class PhoneConnection: Sendable {
         case binary(Data)
     }
 
-    /// Waits for the next text or binary frame. Throws when the connection closes or fails.
-    func receive() async throws -> Frame {
+    /// Waits for the next text or binary frame; `at` is when the network
+    /// delivered it ([MonoClock]). Throws when the connection closes or fails.
+    func receive() async throws -> (frame: Frame, at: Double) {
         while true {
-            let (data, opcode) = try await receiveFrame()
+            let (data, opcode, at) = try await receiveFrame()
             switch opcode {
             case .text:
-                return .text(String(decoding: data, as: UTF8.self))
+                return (.text(String(decoding: data, as: UTF8.self)), at)
             case .binary:
-                return .binary(data)
+                return (.binary(data), at)
             case .close:
                 throw PhoneConnectionError.closed
             default:
@@ -81,7 +82,7 @@ nonisolated final class PhoneConnection: Sendable {
         }
     }
 
-    private func receiveFrame() async throws -> (Data, NWProtocolWebSocket.Opcode) {
+    private func receiveFrame() async throws -> (Data, NWProtocolWebSocket.Opcode, Double) {
         try await withCheckedThrowingContinuation { cont in
             connection.receiveMessage { content, context, _, error in
                 if let error {
@@ -93,7 +94,7 @@ nonisolated final class PhoneConnection: Sendable {
                     cont.resume(throwing: PhoneConnectionError.closed)
                     return
                 }
-                cont.resume(returning: (content ?? Data(), metadata.opcode))
+                cont.resume(returning: (content ?? Data(), metadata.opcode, MonoClock.now()))
             }
         }
     }
