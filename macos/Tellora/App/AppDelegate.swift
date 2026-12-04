@@ -67,6 +67,7 @@ enum SendToPhone {
 /// - `stop-remote`: ends the helper on the phone
 /// - `mirror?mode=phone|desktop`: start mirroring (without a window)
 /// - `stop-mirror`
+/// - `resize?w=1280&h=800`: desktop mode, as if the window settled at that size (points)
 /// - `window`: open the Phone Screen window (needs the main window open)
 /// - `key?code=3`: an Android key press
 /// - `tap?x=0.5&y=0.5`: a tap at 0…1 across the screen
@@ -95,6 +96,8 @@ enum DebugCommands {
             connection.mirror.start(mode: value("mode") == "desktop" ? .desktop : .phone)
         case "stop-mirror":
             connection.mirror.stop()
+        case "resize":
+            connection.mirror.resizeDesktop(points: CGSize(width: number("w", 1280), height: number("h", 800)))
         case "window":
             NotificationCenter.default.post(name: .openMirrorWindow, object: nil)
         case "key":
