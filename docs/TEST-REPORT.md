@@ -172,3 +172,38 @@ and I couldn't delete them without clearing app data, which I wasn't allowed to 
 - Mac: clipboard restored from the saved copy, and its SHA-1 matches the original. No `tt-*` files in `~/Downloads/Tellora/` (no
   phone → Mac transfers ran). Scratch files were deleted. The Mac Tellora app was not restarted.
 - Could not clean: the partial transfer files in the phone app's cache (Bug 7).
+
+## Fixes (2.0.3)
+
+Mac app 2.0.3 (phone unchanged, 2.0.2), installed in `/Applications`, retested 2026-12-04 on the same S24.
+Sends used the Services path (`NSPerformService("Send to Phone", …)`), except the Open With test.
+
+**Bug 1 (transfer never resumed) and Bug 2 (dead phone not noticed mid-transfer): fixed.**
+A send interrupted by a lost or replaced connection now goes to "waiting" and is offered again with the same
+`transferId` on the next session. The phone answers with its partial size and sending continues from there.
+Liveness is now checked every second, independent of the ping's send, and any frame from the phone counts as
+an answer.
+
+| 300 MiB Mac → phone, Wi-Fi off ~6 s in | Mac noticed the outage | Resumed from | Result |
+|---|---|---|---|
+| 15 s outage | 18.0 s after Wi-Fi off (`ended: The phone stopped responding`) | 47,185,920 bytes (phone: `Receiving tt-big.bin from 47185920`) | Saved, SHA-256 matches |
+| 45 s outage | 11.5 s after Wi-Fi off (`ended: The phone stopped responding`) | 22,020,096 bytes | Saved, SHA-256 matches |
+| 3 s outage (extra) | 6.3 s after Wi-Fi off (connection reset, `ended: The phone disconnected.`) | 15,990,784 bytes | Saved, SHA-256 matches |
+
+The interrupted send is now logged as `Send of tt-big.bin interrupted: … NWError error 89` (info), not
+`Send failed`. In the 15 s and 45 s runs, the resumed part ran at only 2–4 MiB/s: after Wi-Fi came back the
+phone rejoined on 2.4 GHz (2437 MHz). After the 3 s outage, the resumed part ran at full speed (284 MB in 24.8 s).
+When idle, the session stayed up with no false "ended" (pings every 15 s).
+
+**Bug 3 (Open With started mirroring): fixed.** The "Phone Screen" scene no longer handles external events.
+I ran `open -a /Applications/Tellora.app <file>` 3 times. All 3 files arrived with matching SHA-256 hashes. There were 0 `MirrorConsent` or
+`Mirroring` lines in logcat, and no "Phone Screen" window appeared. A "File Transfer" (main) window was open from the
+second run on. A newly opened main window starts on Overview, so someone at the Mac probably opened it; the third run did not add a window.
+
+**Regression:** a 200 KB file sent normally arrived with a matching SHA-256, and the phone stayed connected.
+
+**Not verified on the device:** a *replaced* session, where the phone reconnects before the Mac notices the old
+connection is dead. With the faster liveness check, all three runs ended the old session first. That path now pauses the
+transfers and resumes them like a disconnect, but this was checked by reading the code only.
+
+Cleanup: every `tt-*` file was deleted from the phone (MediaStore and `rm`) and the Mac scratch directory was removed. The phone's Wi-Fi is on.
