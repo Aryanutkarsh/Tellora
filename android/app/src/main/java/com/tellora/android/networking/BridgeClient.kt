@@ -22,6 +22,7 @@ import com.tellora.android.clipboard.ClipboardImageRules
 import com.tellora.android.clipboard.ClipboardSync
 import com.tellora.android.files.FileTransfers
 import com.tellora.android.findphone.FindPhone
+import com.tellora.android.mirror.HelperLink
 import com.tellora.android.mirror.ScreenMirror
 import com.tellora.android.status.DeviceStatus
 import com.tellora.android.notifications.NotifyListener
@@ -611,7 +612,7 @@ object BridgeClient {
                             model = "${Build.MANUFACTURER} ${Build.MODEL}",
                             appVersion = appVersion(context),
                             nonce = Base64.encodeToString(phoneNonce, Base64.NO_WRAP),
-                            capabilities = listOf(ClipboardImageRules.CAPABILITY),
+                            capabilities = listOf(ClipboardImageRules.CAPABILITY) + ScreenMirror.capabilities(),
                         )))
                         val proof = SecureChannel.proof(key, "nb-auth-phone", nonceBytes, phoneNonce, phoneId)
                         send(Protocol.encode(Protocol.Type.AUTH, Protocol.authPayload(
@@ -648,6 +649,7 @@ object BridgeClient {
                         sendSealed(authed, Protocol.Type.CALL_ACCESS, CallMonitor.accessJson())
                         CallMonitor.current?.let { sendSealed(authed, Protocol.Type.CALL_STATE, it.toJson()) }
                         sendSealed(authed, DeviceStatus.TYPE, DeviceStatus.snapshot())
+                        sendSealed(authed, ScreenMirror.HELPER_STATE, HelperLink.stateJson())
                         launch {
                             for ((type, payload) in outbox) sendSealed(authed, type, payload)
                         }

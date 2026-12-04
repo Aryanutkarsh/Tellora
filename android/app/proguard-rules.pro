@@ -7,3 +7,9 @@
 
 # Classes Android instantiates by name from the manifest are kept by AAPT's
 # generated rules; nothing here should need reflection beyond that.
+
+# Remote control: the helper process is started by name with app_process
+# (com.tellora.android.helper.Helper main), never referenced from the app's
+# entry points, so R8 would otherwise drop or rename it. Its overrides of
+# hidden framework methods (ShellEnvironment's context) must keep their names.
+-keep class com.tellora.android.helper.** { *; }

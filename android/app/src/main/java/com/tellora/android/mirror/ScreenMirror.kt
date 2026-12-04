@@ -7,38 +7,35 @@ import android.content.Context
 import android.content.Intent
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
-import android.media.MediaCodec
-import android.media.MediaCodecInfo
-import android.media.MediaFormat
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
 import android.os.Build
-import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
-import android.view.Surface
+import com.tellora.android.clipboard.ClipboardSync
 import com.tellora.android.networking.BridgeClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import org.json.JSONObject
-import kotlin.math.max
-import kotlin.math.roundToInt
 
 /**
  * Screen mirroring to the Mac (view only).
  *
- * The Mac sends `mirror_start`; the phone asks for screen-capture consent
- * (Android requires this every time), records the screen into a hardware H.264
- * encoder, and sends each encoded frame as an encrypted binary frame
- * (`mirror_frame`). Key frames carry SPS/PPS in front, so the Mac can start
+ * The Mac sends `mirror_start`. If the remote-control helper is running
+ * ([HelperLink], started from the Mac over USB) it captures the screen with no
+ * dialog and injects the Mac's input; otherwise the phone asks for
+ * screen-capture consent (Android requires this every time) and records the
+ * screen into a hardware H.264 encoder. Either way each encoded frame goes
+ * to the Mac as an encrypted binary frame (`mirror_frame`). Key frames carry SPS/PPS in front, so the Mac can start
  * decoding at any key frame. When the network falls behind, frames are dropped
  * until the next key frame rather than building up delay.
  */
@@ -49,7 +46,21 @@ object ScreenMirror {
     const val STOP = "mirror_stop"
     const val KEYFRAME = "mirror_keyframe"
     const val STATE = "mirror_state"
-    val MESSAGE_TYPES = setOf(START, STOP, KEYFRAME)
+    const val INPUT = RemoteInput.TYPE
+    const val RESIZE = "mirror_resize"
+    const val HELPER = "mirror_helper"
+    const val HELPER_STOP = "mirror_helper_stop"
+    const val HELPER_STATE = "mirror_helper_state"
+    val MESSAGE_TYPES = setOf(START, STOP, KEYFRAME, INPUT, RESIZE, HELPER, HELPER_STOP)
+
+    /** Advertised in `hello.capabilities`: this app can take remote control through the helper. */
+    const val CAPABILITY_REMOTE = "remote_control"
+    /** Advertised when the helper is running and can create a desktop display. */
+    const val CAPABILITY_DESKTOP = "desktop_mode"
+
+    private enum class Source(val wire: String) { PROJECTION("projection"), HELPER("helper") }
+    @Volatile private var source: Source? = null
+    private var mode = "phone"
 
     private const val ASK_CHANNEL = "mirror"
     private const val ASK_NOTIFICATION_ID = 43
@@ -69,7 +80,7 @@ object ScreenMirror {
     private var handler: Handler? = null
     private var projection: MediaProjection? = null
     private var display: VirtualDisplay? = null
-    private var encoder: Encoder? = null
+    private var encoder: VideoEncoder? = null
     private var displayListener: DisplayManager.DisplayListener? = null
     private var sender: Job? = null
     private var frames = Channel<Frame>(3)
@@ -83,14 +94,38 @@ object ScreenMirror {
         app.getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(ASK_CHANNEL, "Screen mirroring", NotificationManager.IMPORTANCE_HIGH)
         )
+        HelperLink.onVideo = { header, payload ->
+            if (source == Source.HELPER) emitFrame(header, payload, isKeyFrame(header))
+        }
+        HelperLink.onStream = ::helperStream
+        HelperLink.onStateChange = { BridgeClient.sendIfConnected(HELPER_STATE, HelperLink.stateJson()) }
+        HelperLink.init(app)
+    }
+
+    /** Capabilities for this phone's `hello`. */
+    fun capabilities(): List<String> = buildList {
+        add(CAPABILITY_REMOTE)
+        if ((HelperLink.state.value as? HelperLink.State.Ready)?.desktop == true) add(CAPABILITY_DESKTOP)
     }
 
     fun handle(type: String, payload: JSONObject) {
         when (type) {
             START -> {
-                maxSize = payload.optInt("maxSize", 1600).coerceIn(480, 2400)
+                maxSize = payload.optInt("maxSize", 1600).coerceIn(480, 3840)
                 bitrate = payload.optInt("bitrate", 8_000_000).coerceIn(1_000_000, 20_000_000)
                 fps = payload.optInt("fps", 60).coerceIn(15, 60)
+                val wantedMode = if (payload.optString("mode") == "desktop") "desktop" else "phone"
+                if (HelperLink.ensureConnected()) {
+                    // No consent dialog: the helper captures and takes input.
+                    if (source == Source.PROJECTION) stop(reportToMac = false)
+                    startHelper(wantedMode, payload)
+                    return
+                }
+                if (wantedMode == "desktop") {
+                    report("error", message = "Desktop mode needs remote control. Start remote control first.")
+                    return
+                }
+                mode = "phone"
                 if (_active.value) {
                     requestKeyFrame()
                     report("active")
@@ -100,8 +135,77 @@ object ScreenMirror {
             }
             STOP -> stop(reportToMac = false)
             KEYFRAME -> requestKeyFrame()
+            INPUT -> input(payload)
+            RESIZE -> if (source == Source.HELPER) HelperLink.send(JSONObject().put("cmd", "resize")
+                .put("width", payload.optInt("width")).put("height", payload.optInt("height"))
+                .put("dpi", payload.optInt("dpi", 200)))
+            HELPER -> {
+                val error = HelperLink.configure(payload.optInt("port"), payload.optString("token"))
+                if (error != null) BridgeClient.sendIfConnected(HELPER_STATE, JSONObject().put("state", "gone").put("message", error))
+            }
+            HELPER_STOP -> {
+                if (source == Source.HELPER) stop(reportToMac = true)
+                HelperLink.shutdown()
+            }
         }
     }
+
+    // MARK: Helper (remote control)
+
+    private fun startHelper(wantedMode: String, payload: JSONObject) {
+        mode = wantedMode
+        source = Source.HELPER
+        startSender()
+        val sent = HelperLink.send(JSONObject().put("cmd", "start").put("mode", wantedMode)
+            .put("maxSize", maxSize).put("bitrate", bitrate).put("fps", fps)
+            .put("width", payload.optInt("width", 1920)).put("height", payload.optInt("height", 1080))
+            .put("dpi", payload.optInt("dpi", 200)))
+        if (!sent) stopHelper(reportToMac = true, message = "Remote control stopped. Plug in the phone and start it again.")
+    }
+
+    /** Stream events from the helper. */
+    private fun helperStream(event: JSONObject) {
+        if (source != Source.HELPER) return
+        when (event.optString("state")) {
+            "active" -> {
+                _active.value = true
+                report("active", event.optInt("width") to event.optInt("height"))
+            }
+            "stopped" -> stopHelper(reportToMac = true)
+            "error" -> stopHelper(reportToMac = true, message = event.optString("message", "The phone couldn't capture its screen."))
+            "gone" -> stopHelper(reportToMac = true, message = "Remote control stopped. Plug in the phone and start it again.")
+        }
+    }
+
+    private fun stopHelper(reportToMac: Boolean, message: String? = null) {
+        if (source != Source.HELPER) return
+        HelperLink.send(JSONObject().put("cmd", "stop"))
+        source = null
+        sender?.cancel()
+        sender = null
+        _active.value = false
+        Log.i(TAG, "Stopped remote control mirroring")
+        if (reportToMac) report(if (message == null) "stopped" else "error", message = message, source = Source.HELPER)
+    }
+
+    /** `mirror_input`: forwarded to the helper; text it can't type goes through the clipboard and a paste. */
+    private fun input(payload: JSONObject) {
+        if (!HelperLink.isReady) return
+        val input = RemoteInput.parse(payload) ?: return
+        if (input is RemoteInput.Text && !RemoteInput.canType(input.text)) {
+            ClipboardSync.applyFromMac(app, input.text)
+            scope.launch {
+                delay(150)   // the clipboard is set on the main thread
+                HelperLink.send(JSONObject().put("cmd", "input").put("input", JSONObject()
+                    .put("kind", "key").put("code", RemoteInput.KEYCODE_PASTE).put("action", "press")))
+            }
+            return
+        }
+        HelperLink.send(JSONObject().put("cmd", "input").put("input", payload))
+    }
+
+    private fun isKeyFrame(header: ByteArray): Boolean =
+        String(header, Charsets.UTF_8).contains("\"key\":true")
 
     // MARK: Consent
 
@@ -153,6 +257,7 @@ object ScreenMirror {
             return
         }
         this.projection = projection
+        source = Source.PROJECTION
 
         val thread = HandlerThread("Tellora-mirror").also { it.start() }
         val handler = Handler(thread.looper)
@@ -175,7 +280,7 @@ object ScreenMirror {
             val (width, height) = screenSize()
             val size = scaled(width, height)
             val encoder = try {
-                Encoder(size.first, size.second)
+                newEncoder(size.first, size.second)
             } catch (e: Exception) {
                 Log.w(TAG, "Couldn't start the video encoder: $e")
                 stop(reportToMac = true, message = "The phone's video encoder couldn't start.")
@@ -195,6 +300,10 @@ object ScreenMirror {
 
     /** Stops capturing (from the Mac, Android's own Stop, the notification, or a disconnect). */
     fun stop(reportToMac: Boolean = true, message: String? = null) {
+        if (source == Source.HELPER) {
+            stopHelper(reportToMac, message)
+            return
+        }
         val handler = handler
         if (handler != null && Thread.currentThread() != handler.looper.thread) {
             handler.post { stop(reportToMac, message) }
@@ -202,6 +311,7 @@ object ScreenMirror {
         }
         val projection = projection ?: return
         this.projection = null
+        source = null
         displayListener?.let { app.getSystemService(DisplayManager::class.java).unregisterDisplayListener(it) }
         displayListener = null
         display?.release()
@@ -225,7 +335,7 @@ object ScreenMirror {
         val old = encoder ?: return
         if (old.width == size.first && old.height == size.second) return
         val encoder = try {
-            Encoder(size.first, size.second)
+            newEncoder(size.first, size.second)
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't restart the video encoder: $e")
             return
@@ -254,12 +364,14 @@ object ScreenMirror {
     }
 
     fun requestKeyFrame() {
-        encoder?.requestKeyFrame()
+        if (source == Source.HELPER) HelperLink.send(JSONObject().put("cmd", "keyframe"))
+        else encoder?.requestKeyFrame()
     }
 
     // MARK: Sending
 
     private fun startSender() {
+        sender?.cancel()
         frames = Channel(3)
         waitingForKeyFrame = true
         val queue = frames
@@ -279,14 +391,12 @@ object ScreenMirror {
 
     /** From the encoder thread. Drops frames while the network is behind. */
     private fun emit(data: ByteArray, key: Boolean, ptsUs: Long, width: Int, height: Int) {
+        emitFrame(VideoEncoder.frameHeader(key, ptsUs, width, height), data, key)
+    }
+
+    /** From the encoder thread or the helper link. Drops frames while the network is behind. */
+    private fun emitFrame(header: ByteArray, data: ByteArray, key: Boolean) {
         if (waitingForKeyFrame && !key) return
-        val header = JSONObject()
-            .put("type", "mirror_frame")
-            .put("key", key)
-            .put("pts", ptsUs)
-            .put("w", width)
-            .put("h", height)
-            .toString().toByteArray(Charsets.UTF_8)
         if (frames.trySend(Frame(header, data)).isSuccess) {
             if (key) waitingForKeyFrame = false
         } else if (!waitingForKeyFrame) {
@@ -296,8 +406,10 @@ object ScreenMirror {
         }
     }
 
-    private fun report(state: String, size: Pair<Int, Int>? = null, message: String? = null) {
+    private fun report(state: String, size: Pair<Int, Int>? = null, message: String? = null, source: Source? = this.source) {
         val payload = JSONObject().put("state", state)
+            .put("source", (source ?: Source.PROJECTION).wire)
+            .put("mode", if (source == Source.HELPER) mode else "phone")
         size?.let { payload.put("width", it.first).put("height", it.second) }
         message?.let { payload.put("message", it) }
         BridgeClient.sendIfConnected(STATE, payload)
@@ -314,88 +426,8 @@ object ScreenMirror {
 
     private fun densityDpi(): Int = app.resources.displayMetrics.densityDpi
 
-    /** Fits the long side into [maxSize]; encoders want sizes in multiples of 16. */
-    private fun scaled(width: Int, height: Int): Pair<Int, Int> {
-        val scale = minOf(1.0, maxSize.toDouble() / max(width, height))
-        fun align(v: Int) = max(16, (v * scale / 16).roundToInt() * 16)
-        return align(width) to align(height)
-    }
+    private fun scaled(width: Int, height: Int): Pair<Int, Int> = VideoEncoder.scaled(width, height, maxSize)
 
-    // MARK: Encoder
-
-    /** A hardware H.264 encoder fed by the virtual display's surface. */
-    private class Encoder(val width: Int, val height: Int) {
-        private val codec: MediaCodec = MediaCodec.createEncoderByType(MediaFormat.MIMETYPE_VIDEO_AVC)
-        val surface: Surface
-        @Volatile private var running = true
-        private var config: ByteArray? = null
-        private val drain: Thread
-
-        init {
-            val format = MediaFormat.createVideoFormat(MediaFormat.MIMETYPE_VIDEO_AVC, width, height).apply {
-                setInteger(MediaFormat.KEY_COLOR_FORMAT, MediaCodecInfo.CodecCapabilities.COLOR_FormatSurface)
-                setInteger(MediaFormat.KEY_BIT_RATE, bitrate)
-                setInteger(MediaFormat.KEY_FRAME_RATE, fps)
-                setInteger(MediaFormat.KEY_I_FRAME_INTERVAL, 5)
-                // Keep sending the last frame while the screen is still, so the Mac stays current.
-                setLong(MediaFormat.KEY_REPEAT_PREVIOUS_FRAME_AFTER, 250_000)
-                setInteger(MediaFormat.KEY_PRIORITY, 0)
-                if (Build.VERSION.SDK_INT >= 30) setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-                setInteger(MediaFormat.KEY_MAX_B_FRAMES, 0)
-            }
-            try {
-                codec.configure(format, null, null, MediaCodec.CONFIGURE_FLAG_ENCODE)
-                surface = codec.createInputSurface()
-                codec.start()
-            } catch (e: Exception) {
-                codec.release()
-                throw e
-            }
-            drain = Thread({ drainLoop() }, "Tellora-encoder").also { it.start() }
-        }
-
-        private fun drainLoop() {
-            val info = MediaCodec.BufferInfo()
-            while (running) {
-                val index = try {
-                    codec.dequeueOutputBuffer(info, 100_000)
-                } catch (e: IllegalStateException) {
-                    break
-                }
-                if (index < 0) continue
-                try {
-                    val buffer = codec.getOutputBuffer(index)
-                    if (buffer != null && info.size > 0) {
-                        val bytes = ByteArray(info.size)
-                        buffer.position(info.offset)
-                        buffer.get(bytes, 0, info.size)
-                        if (info.flags and MediaCodec.BUFFER_FLAG_CODEC_CONFIG != 0) {
-                            config = bytes   // SPS + PPS: sent in front of every key frame
-                        } else {
-                            val key = info.flags and MediaCodec.BUFFER_FLAG_KEY_FRAME != 0
-                            val data = if (key) (config ?: ByteArray(0)) + bytes else bytes
-                            emit(data, key, info.presentationTimeUs, width, height)
-                        }
-                    }
-                    codec.releaseOutputBuffer(index, false)
-                } catch (e: IllegalStateException) {
-                    break
-                }
-            }
-        }
-
-        fun requestKeyFrame() {
-            runCatching {
-                codec.setParameters(Bundle().apply { putInt(MediaCodec.PARAMETER_KEY_REQUEST_SYNC_FRAME, 0) })
-            }
-        }
-
-        fun release() {
-            running = false
-            drain.join(500)
-            runCatching { codec.stop() }
-            runCatching { codec.release() }
-            surface.release()
-        }
-    }
+    private fun newEncoder(width: Int, height: Int) =
+        VideoEncoder(width, height, bitrate, fps) { data, key, pts -> emit(data, key, pts, width, height) }
 }

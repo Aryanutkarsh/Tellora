@@ -1,0 +1,17 @@
+Tellora for Android
+===================
+
+Remote control (com.tellora.android.helper) uses the technique of scrcpy's
+server to capture the screen and inject input from a process started with
+adb as the shell user: setting up an ActivityThread and a "com.android.shell"
+context in app_process, the hidden DisplayManager.createVirtualDisplay used
+to mirror a display, trusted virtual displays for desktop mode, and
+InputManager.injectInputEvent with a display id. Tellora's code is its own
+implementation, written after studying scrcpy's server sources.
+
+scrcpy
+Copyright (C) 2018 Genymobile
+Copyright (C) 2018-2026 Romain Vimont
+Licensed under the Apache License, Version 2.0
+https://github.com/Genymobile/scrcpy
+https://www.apache.org/licenses/LICENSE-2.0
