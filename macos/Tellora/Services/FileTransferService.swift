@@ -1,5 +1,6 @@
 import AppKit
 import CryptoKit
+import Network
 import Observation
 import UniformTypeIdentifiers
 import os
@@ -108,6 +109,10 @@ final class FileTransferService {
 
     // Outgoing state
     @ObservationIgnored private var queueTask: Task<Void, Never>?
+    /// The queue runner stopped by the last disconnect. Its send may still be
+    /// unwinding (a pending network send fails only once the old connection
+    /// closes), so the next runner waits for it before starting.
+    @ObservationIgnored private var stoppedQueueTask: Task<Void, Never>?
     @ObservationIgnored private var acked: [String: Int64] = [:]
     @ObservationIgnored private var acceptWaiters: [String: CheckedContinuation<Int64, Error>] = [:]
     @ObservationIgnored private var doneWaiters: [String: CheckedContinuation<Void, Error>] = [:]
@@ -139,8 +144,13 @@ final class FileTransferService {
         runQueue()
     }
 
+    /// Called when the session ends, and also when a newer connection from
+    /// the phone replaces it (the old connection is closed in both cases).
     func phoneDisconnected() {
-        queueTask?.cancel()
+        if let queueTask {
+            queueTask.cancel()
+            stoppedQueueTask = queueTask
+        }
         queueTask = nil
         for (_, waiter) in acceptWaiters { waiter.resume(throwing: TransferError.disconnected) }
         for (_, waiter) in doneWaiters { waiter.resume(throwing: TransferError.disconnected) }
@@ -173,18 +183,30 @@ final class FileTransferService {
 
     private func runQueue() {
         guard queueTask == nil, connection?.state.isConnected == true else { return }
+        let previous = stoppedQueueTask
+        stoppedQueueTask = nil
         queueTask = Task { [weak self] in
+            // Let an interrupted send finish unwinding first, so two attempts
+            // at the same transfer never overlap.
+            await previous?.value
             while let self, !Task.isCancelled,
                   let next = self.transfers.last(where: { $0.direction == .toPhone && $0.status == .queued }) {
-                await self.sendOne(next.id)
+                // Stop at a lost connection; phoneConnected() restarts the queue.
+                guard await self.sendOne(next.id) else { break }
             }
-            self?.queueTask = nil
+            // A cancelled runner was already replaced by phoneDisconnected();
+            // clearing queueTask here could drop the new runner.
+            if !Task.isCancelled { self?.queueTask = nil }
         }
     }
 
-    private func sendOne(_ id: String) async {
+    /// Sends one queued file. Returns false if the connection was lost, which
+    /// leaves the transfer waiting to resume on the next session.
+    @discardableResult
+    private func sendOne(_ id: String) async -> Bool {
         guard let transfer = transfers.first(where: { $0.id == id }), let url = transfer.fileURL,
-              let connection else { return }
+              let connection else { return false }
+        var connectionLost = false
         do {
             // Hash first (off the main thread): the receiver checks it at the end.
             setStatus(id, .preparing)
@@ -199,10 +221,14 @@ final class FileTransferService {
 
             // Offer, then wait for the phone's offset. An old phone app
             // without file transfer never answers, so give up after 20 s.
+            // The timer is stopped once answered, so after a resume it can't
+            // fire into a later offer of the same transfer.
+            var acceptTimeout: Task<Void, Never>?
+            defer { acceptTimeout?.cancel() }
             let offset = try await withCheckedThrowingContinuation { (cont: CheckedContinuation<Int64, Error>) in
                 acceptWaiters[id] = cont
-                Task { [weak self] in
-                    try? await Task.sleep(for: .seconds(20))
+                acceptTimeout = Task { [weak self] in
+                    guard (try? await Task.sleep(for: .seconds(20))) != nil else { return }
                     self?.acceptWaiters.removeValue(forKey: id)?.resume(throwing: TransferError.rejected(
                         "The phone didn't answer. Make sure Tellora on the phone is up to date."))
                 }
@@ -254,15 +280,36 @@ final class FileTransferService {
             log.info("Sent \(transfer.name, privacy: .public)")
         } catch TransferError.disconnected {
             // phoneDisconnected() already marked it waiting.
+            connectionLost = true
         } catch is CancellationError {
             // The queue was stopped (disconnect).
+            connectionLost = true
         } catch TransferError.cancelled {
             setStatus(id, .cancelled)
+        } catch let error where Self.isConnectionLoss(error) {
+            // The connection dropped or was replaced under a pending send
+            // (e.g. NWError 89, "Operation canceled"). Not a failure: the
+            // phone keeps its partial file and we resume on the next session.
+            connectionLost = true
+            log.info("Send of \(transfer.name, privacy: .public) interrupted: \(error.localizedDescription, privacy: .public)")
+            // If the queue was already stopped, phoneDisconnected() marked it
+            // waiting and phoneConnected() may have re-queued it; leave that be.
+            if !Task.isCancelled {
+                setStatus(id, .waiting("Waiting for the phone to reconnect"))
+                if let index = transfers.firstIndex(where: { $0.id == id }) { transfers[index].speed = 0 }
+            }
         } catch {
+            // Real failures: rejected, checksum mismatch, file unreadable, …
             setStatus(id, .failed(error.localizedDescription))
             log.error("Send failed: \(error.localizedDescription, privacy: .public)")
         }
         acked.removeValue(forKey: id)
+        return !connectionLost
+    }
+
+    /// Errors that mean the connection went away, not that the transfer is bad.
+    private static func isConnectionLoss(_ error: Error) -> Bool {
+        error is NWError || error is PhoneConnectionError || error is ConnectionError
     }
 
     private func checkNotCancelled(_ id: String) throws {

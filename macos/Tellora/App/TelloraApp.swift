@@ -12,7 +12,7 @@ struct TelloraApp: App {
                 .environment(connection)
         }
         .defaultSize(width: 1000, height: 680)
-        // Files opened with Tellora are sent, not shown in a new window.
+        // Files opened with Tellora are sent (AppDelegate), not shown in a new window.
         .handlesExternalEvents(matching: [])
 
         // The phone's screen, live.
@@ -22,6 +22,9 @@ struct TelloraApp: App {
         }
         .defaultSize(width: 400, height: 860)
         .windowResizability(.contentMinSize)
+        // Never opened by a file-open event: SwiftUI would otherwise pick this
+        // scene for Open With → Tellora, and the window starts mirroring on appear.
+        .handlesExternalEvents(matching: [])
 
         Settings {
             SettingsView()

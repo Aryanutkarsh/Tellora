@@ -46,6 +46,8 @@ final class ConnectionManager {
     private let authTimeout: Duration = .seconds(8)
     private let pingInterval: Duration = .seconds(15)
     private let pongTimeout: TimeInterval = 10
+    /// How often the heartbeat checks for a missing answer.
+    private let heartbeatTick: Duration = .seconds(1)
     private let listenerRetryDelay: TimeInterval = 5
 
     // MARK: Private
@@ -58,6 +60,8 @@ final class ConnectionManager {
         var task: Task<Void, Never>?
         var hello: HelloPayload?
         var channel: SecureChannel?
+        /// When a ping went out that nothing from the phone has answered yet.
+        /// Any frame received clears it, not only the pong.
         var awaitingPongSince: Date?
 
         init(_ connection: PhoneConnection) {
@@ -255,7 +259,11 @@ final class ConnectionManager {
         guard !Task.isCancelled, isRunning else { return }
         guard current === session else {
             // Never authenticated (a probe, a stray or unpaired client), or
-            // replaced by a newer connection.
+            // replaced by a newer connection (becomeCurrent cleaned up after it).
+            if session.channel != nil {
+                log.info("Session with \(host, privacy: .public) replaced by a newer connection: \(reason, privacy: .public)")
+                return
+            }
             log.info("Connection from \(host, privacy: .public) closed before authenticating: \(reason, privacy: .public)")
             // Port probes never say hello; only report real phones that failed.
             if let hello = session.hello, session.channel == nil { record("\(hello.deviceName) couldn't connect: \(reason)") }
@@ -280,7 +288,12 @@ final class ConnectionManager {
     private func receiveLoop(_ session: Session) async throws {
         while true {
             let text: String
-            switch try await session.connection.receive() {
+            let received = try await session.connection.receive()
+            // Anything from an authenticated phone proves it's alive. During a
+            // long send our ping can sit behind file data, but the phone's
+            // file_progress acks keep arriving.
+            if session.channel != nil { session.awaitingPongSince = nil }
+            switch received {
             case .text(let t):
                 text = t
             case .binary(let data):
@@ -398,6 +411,10 @@ final class ConnectionManager {
         if let old = current, old !== session {
             current = nil
             old.connection.close()
+            // The old session won't report its end (it's no longer current),
+            // so pause its transfers here; phoneConnected() below resumes them.
+            files.phoneDisconnected()
+            log.notice("Replacing the session with \(old.host, privacy: .public)")
         }
         current = session
         phone = hello
@@ -439,14 +456,22 @@ final class ConnectionManager {
         try await Task.sleep(for: authTimeout)
         guard session.channel != nil else { throw ConnectionError.authTimedOut }
 
+        // Liveness runs on its own clock and never waits for a send to finish:
+        // with the socket buffer full of file data for a phone that has gone,
+        // a send can stall indefinitely. Ping every 15 s; dead if nothing at
+        // all arrives within 10 s of a ping.
+        var nextPing = ContinuousClock.now + pingInterval
         while true {
-            try await Task.sleep(for: pingInterval)
+            try await Task.sleep(for: heartbeatTick)
             guard current === session else { throw ConnectionError.replaced }
             if let since = session.awaitingPongSince, Date.now.timeIntervalSince(since) > pongTimeout {
                 throw ConnectionError.heartbeatTimedOut
             }
+            guard ContinuousClock.now >= nextPing else { continue }
+            nextPing = .now + pingInterval
             session.awaitingPongSince = session.awaitingPongSince ?? .now
-            try await sendSealed(.ping, EmptyPayload(), to: session)
+            // Not awaited, see above. A failed send ends the session through the receive loop.
+            Task { try? await self.sendSealed(.ping, EmptyPayload(), to: session) }
         }
     }
 
