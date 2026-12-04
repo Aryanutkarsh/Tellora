@@ -315,3 +315,35 @@ The first install of 2.0.5 restarted on its own.
 
 Cleanup: `tt-fast205.bin` deleted from the phone (MediaStore and `rm`); the `tt-` scratch files on the Mac were deleted;
 the Mac clipboard was restored. The phone's Wi-Fi is on.
+
+## Image clipboard (phone 2.0.6, Mac 2.0.5)
+
+Phone 2.0.6 (versionCode 17, release-signed) installed with `adb install -r`; Mac 2.0.5 quit gracefully, copied over
+`/Applications/Tellora.app` with `ditto`, reopened, `pbs -update`. Tested 2026-12-04 on the S24. Both sides now
+advertise `clipboard_image` in `hello.capabilities`; images go only to a side that does (the Windows app sends `[]`).
+
+| Test | Result | Evidence |
+|---|---|---|
+| Mac → phone, 640×480 PNG (2,047 bytes) | **Pass** | Mac `Sent clipboard image to phone (640x480, 2047 bytes)` → phone `Clipboard image set from Mac (640x480, 2047 bytes): content://com.tellora.android.clipboard/clipboard/clip-1.png` → Mac `Phone set its clipboard to the image`. Samsung's clipboard read the URI through the clipboard grant (`IceCone: mimetype = image/png`, `queryFileSize = 2047`, clip type 2). |
+| Mac → phone, 6000×6000 noise PNG (108 MB) | **Pass** | Mac `Clipboard image downscaled from 6000x6000 to 1842x1842 (10140779 bytes)` (about 4 s) → phone `Clipboard image set from Mac (1842x1842, 10140779 bytes)` → Mac ack. Connection stayed up. |
+| No echo after Mac → phone | **Pass** | No `Clipboard image sent to Mac` within 10 s of either send. |
+| Phone → Mac image (manual send, `am start … SEND_CLIPBOARD`, no taps) | **Pass** | With the Mac's test PNG on the phone clipboard, the phone read its content URI and sent it: `Clipboard image sent to Mac (640x480, 2047 bytes)` → Mac `Clipboard image set from phone (640x480, 2047 bytes)` → phone `Mac set its clipboard to the image`. The Mac pasteboard then held PNG (2,047 bytes, SHA-256 identical to the original) and TIFF (LZW). The Mac didn't send it back. |
+| Phone → Mac image copied in another app (gallery photo → Copy) | **Manual** | Needs a copy on the phone. Expected: phone `Clipboard image sent to Mac (WxH, N bytes)` (plus `… downscaling` lines for big photos), Mac `Clipboard image set from phone (WxH, N bytes)`, phone `Mac set its clipboard to the image`. |
+| Text Mac → phone (`pbcopy`) | **Pass** | Phone `Clipboard set from Mac (21 chars)`, Mac `Phone set its clipboard`. |
+| Text phone → Mac (Share intent to `ClipboardSendActivity`) | **Pass** | Phone `Clipboard sent to Mac (20 chars)`, Mac `Clipboard set from phone (20 chars)`, `pbpaste` matched. |
+| File Mac → phone, 150,000 bytes, Services path | **Pass** | `Sending`/`Sent tt-img206-file.bin` on the Mac, `Receiving`/`Saved` on the phone, SHA-256 matches. |
+
+- Android lint: 0 errors (48 warnings, none in the clipboard code). JVM unit tests: 42 passed, 0 failed (12 new in
+  `ClipboardImageRulesTest`: fit/downscale decisions and the 12 MiB limit, decode sizing, PNG check, SHA-256 and
+  the echo guard, cache naming and rotation (newest 3, numeric order), capability parsing). Mac: builds with no
+  warnings in the changed files.
+- **Windows app (unchanged, read only):** it ignores the new frame safely. It never receives one (it doesn't
+  advertise `clipboard_image`); and if it did, `BinaryFrame.open` consumes the `seq`, the only binary feature
+  (`FileTransferService.handleBinary`) fails to decode a header without `transferId` and returns false, and the
+  connection manager logs `Ignoring a binary frame`. A 12 MiB payload is also within its 16 MiB frame limit.
+- **Services path note:** an `NSPerformService` helper must keep its pasteboard alive for a few seconds after the
+  call returns; releasing it at once made the app read an empty pasteboard and send nothing.
+
+Cleanup: `tt-img206-file.bin` deleted from the phone (MediaStore and `rm`) and from `~/Downloads`; the `tt-` images in
+the scratch dir were deleted. The Mac clipboard was restored (SHA-1 matches the saved copy); it is 200,000 UTF-16 units,
+so it also synced to the phone as text. The phone's Wi-Fi is on.
