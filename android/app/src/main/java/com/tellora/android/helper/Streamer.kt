@@ -143,8 +143,8 @@ internal class Streamer(
      * The display must be exactly as big as the video: a separate display is
      * not scaled into a smaller encoder surface, it's cropped (in full screen
      * the taskbar disappeared off the bottom). So when the window is bigger
-     * than the quality allows, the display shrinks to fit and its density
-     * drops by the same factor, so everything keeps its size on the Mac.
+     * than the quality allows, the display shrinks to fit (its density stays,
+     * so things look a little larger on the Mac).
      */
     private fun desktopSize(width: Int, height: Int, dpi: Int, maxSize: Int): Triple<Int, Int, Int> {
         val w0 = width.coerceIn(640, 3840)
@@ -153,7 +153,10 @@ internal class Streamer(
         // Multiples of 16, like the encoder's, so the video isn't stretched.
         val w = ((w0 * scale).toInt() / 16) * 16
         val h = ((h0 * scale).toInt() / 16) * 16
-        return Triple(w, h, (dpi * scale).toInt().coerceIn(120, 480))
+        // Keep the density as asked: Samsung's DeX launcher drops its taskbar
+        // at lower densities (it vanished at 179-188 dpi in full screen and
+        // came back at 240). A shrunk display just shows things a bit larger.
+        return Triple(w, h, dpi.coerceIn(120, 480))
     }
 
     private fun startDesktop(config: Config) {

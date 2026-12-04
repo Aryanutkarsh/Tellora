@@ -35,7 +35,7 @@ import kotlin.system.exitProcess
 object Helper {
 
     /** Bumped when the app ↔ helper commands change; the app restarts an older helper. */
-    const val VERSION = 4
+    const val VERSION = 5
 
     private const val TAG = ShellEnvironment.TAG
     private const val HANDSHAKE_TIMEOUT_MS = 5_000
