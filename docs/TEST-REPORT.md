@@ -442,3 +442,133 @@ user is stored in Tellora's container, so the phone asks once.
 Cleanup: no files were left on the phone (`/data/local/tmp/tt-helper.apk` and its log deleted); the `tt-` files in
 the scratch dir were deleted; the `DebugURLs` default was removed. The phone's Wi-Fi is on and its global settings
 are as they were.
+
+## Remote control latency (2.1.1 / 2.1.2)
+
+Phone 2.1.1 (versionCode 20) and Mac 2.1.2, tested 2026-12-04 on the S24 (Snapdragon 8 Gen 3, `c2.qti.avc.encoder`)
+and a MacBook with a 60 Hz display. The user found remote control "somewhat laggy". Measured first, then changed
+only what the numbers supported, each change A/B'd.
+
+### How it was measured
+
+- **Per-stage times.** With `mirror_start.timing` the phone stamps each frame header with its monotonic clock:
+  captured (the frame's presentation time from the virtual display), encoded, received by the app from the helper,
+  handed to the WebSocket. The Mac adds: delivered by the network, picked up, decrypted, enqueued, and **displayed**
+  (a display link sees a new image in the layer's renderer; the time is that refresh's target timestamp).
+- **Clocks.** `mirror_clock` probes (30 at start, then 5 every 10 s); the one with the shortest round trip (5–6 ms)
+  sets the offset, so cross-device stages are good to about ±3 ms.
+- **Input.** Each non-move input gets an `id`; the app stamps when it got it, the helper when it injected it, and
+  tags the first changed frame captured after that (bigger than a repeat of a still screen).
+- **Scenario** (`tellora-mac://` debug URLs, home screen only): swipe to the next home page and back, Recents, Home,
+  swipe up to the app drawer, Home; 6–10 loops (50–90 s, 2,500–4,200 moving frames, 50–90 inputs per run).
+- Mac: `defaults write com.tellora.mac MirrorTiming -bool YES` (with `DebugURLs`) logs one line every 5 s
+  (category `mirror-timing`). Both defaults were removed afterwards.
+
+### Baseline (2.1.0 phone / 2.1.1 Mac settings), median / 95th percentile, ms
+
+Mac on the phone's hotspot, 10 loops:
+
+| Stage | Median | p95 |
+|---|---|---|
+| capture → encoded (phone) | 26.4 | 35.2 |
+| encoded → app (helper → app, localhost) | 0.4 | 1.2 |
+| app → WebSocket (queue + seal) | 0.2 | 0.4 |
+| WebSocket → Mac received (Wi-Fi) | 7.6 | 77.4 |
+| received → main thread | 0.1 | 0.2 |
+| decrypt | 0.1 | 0.2 |
+| decrypted → enqueued | 0.2 | 0.4 |
+| enqueued → displayed (decode + vsync, 60 Hz) | 20.5 | 29.9 |
+| **capture → displayed** | **55.8** | **96.2** |
+| input: Mac event → sent | 0.9 | 1.5 |
+| input: sent → phone app (Wi-Fi) | 5.4 | 67.2 |
+| input: app → injected | 2.6 | 4.9 |
+| input: injected → changed frame captured (the phone's own UI) | 28.1 | 137.3 |
+| **input: Mac event → changed frame displayed** | **111.5** | **211.6** |
+
+63 fps while moving (the phone composes at up to 120 Hz), 11.6 Mbit/s median (24 Mbit/s peak seconds) for an
+8 Mbit/s setting, 736×1600; 14 key frames in 91 s (every 5 s plus requests), **~190 KB each**.
+
+What the numbers said:
+1. **The Wi-Fi link stalls for ~90 ms every ~524 ms.** Frames arrive in clumps after nothing for 80–100 ms. A plain
+   `ping` from the Mac shows the same: to the phone (3–6 ms, then 95, 72, 47 ms…) and **to the Wi-Fi router too**,
+   on the hotspot and on the router network alike, so it's the Mac's Wi-Fi going off channel (512 TU period), not
+   Tellora and not the phone. This is the p95 of both network stages and can't be fixed in the app.
+2. The encoder took 26 ms, nearly the same at 1600 and 1280 px, so a fixed pipeline delay, not encoding work.
+3. Key frames were 190 KB bursts every 5 s (and the bitrate overshot the setting by ~45 %).
+4. The Mac side was fast (under 1 ms to the decoder) while its main thread was idle, but every frame waited for
+   the main thread.
+5. Mac → phone: 95th percentile 67 ms on a link whose round trip is 5 ms: Nagle (the Mac's socket had no `TCP_NODELAY`).
+6. Display (enqueued → on screen) is about one 60 Hz refresh plus decode; the stream's SPS has
+   `max_num_reorder_frames 0` / `max_dec_frame_buffering 1`, so the decoder doesn't hold frames back.
+
+### A/B of each change (hotspot, 4–8 loops each)
+
+| Change | Result | Kept |
+|---|---|---|
+| Smooth: 1280 px, 6 Mbit/s (was 1600, 8) | capture→encoded 26.1 → 23.9; 6.6 Mbit/s; key frames 140 KB | **Yes** (default) |
+| Qualcomm low-latency mode (`vendor.qti-ext-enc-low-latency.enable`) | capture→encoded **23.9 → 16.7** (p95 31 → 22.5) | **Yes** |
+| `KEY_OPERATING_RATE` 120 | 22.2 (no change beyond noise) | No |
+| `KEY_LATENCY` 1 | 24.0 (no change) | No |
+| Intra refresh over `fps` frames, no periodic key frames | **0 key-frame bursts** (key frames only on request); capture→displayed p95 71.6 → 68.6 | **Yes** |
+| CBR | bitrate fell to 2.5 Mbit/s (quality loss), latency the same | No |
+| `KEY_MAX_FPS_TO_ENCODER` 60 | half the frames, capture→displayed no better | No |
+| Mac `TCP_NODELAY` | input sent→phone p95 **62 → 34**, event→displayed median 110 → 80 | **Yes** |
+| Mac decrypt + decode off the main thread (main thread blocked 150 ms every 250 ms) | received→enqueued **15.7 / 139.8 → 0.2 / 0.6** | **Yes** |
+
+### What changed
+
+- **Phone encoder** (helper and MediaProjection): intra refresh when supported (no periodic key frames; otherwise
+  every 10 s instead of 5 s), Qualcomm's low-latency mode on `c2.qti.*`, still `KEY_LOW_LATENCY`, no B-frames.
+- **Quality: Smooth / Sharp** (Mac, default Smooth), in the Phone Screen window's ⋯ menu and Settings → Remote
+  Control, sent in `mirror_start`: phone screen 1280 px / 6 Mbit/s or 1920 px / 12 Mbit/s; desktop 1920 px /
+  10 Mbit/s or 2560 px / 16 Mbit/s. Changing it restarts the stream (desktop keeps its size). Checked: Smooth →
+  helper `at 592x1280`, Sharp → `at 880x1920`, desktop Smooth → `Desktop display …1920x1200, video 1920x1200`.
+- **Flow control** (`mirror_ack`): the Mac acknowledges frames (coalesced, ≤ 1 per 8 ms); the phone drops frames
+  instead of filling the socket when its oldest unacknowledged frame is older than 400 ms (Wi-Fi stalls of 100–300 ms
+  pass by themselves; 99.9 % of frames arrived within 370 ms), then restarts at a key frame, requested at once
+  (at most every 500 ms). Before, only a full 3-frame queue dropped, which needs the kernel's socket buffer (up to
+  MBs) to fill first; I saw it hold 80–220 KB at times.
+- **Phone receive path:** the pong (and the timing probe's answer) no longer hold up the receive loop while a video
+  frame owns the send lock, so input after a ping isn't delayed.
+- **Mac:** `TCP_NODELAY`; after authentication a receive pump decrypts every frame in arrival order (it is the
+  only one opening frames, so the sequence check holds) off the main thread; video goes straight to the decoder,
+  everything else back to the main thread in order. Several frames arriving at once (after a stall) → only the
+  newest is shown (DisplayImmediately). Input is sealed and queued at once instead of through a task that waited for
+  each send; finger moves ≤ ~120/s with the last one always sent (it could be held until the finger lifted).
+- Helper version 3: after updating the phone app, "Tellora was updated. Start remote control again."
+
+### Before / after (same network, back to back)
+
+The Mac had moved from the hotspot to the Wi-Fi router by then (not by me), a busier path. "Before" = the new build
+switched to the 2.1.1 behaviour (1600 px / 8 Mbit/s, key frame every 5 s, no vendor low latency, no acks, Nagle,
+video and input on the main thread; a temporary switch, removed afterwards). Median / p95, ms:
+
+| | Before run 1 | Before run 2 | After run 1 | After run 2 |
+|---|---|---|---|---|
+| capture → encoded | 26.2 / 34.6 | 25.8 / 34.6 | 16.6 / 23.1 | 16.5 / 22.6 |
+| WebSocket → Mac received | 10.5 / 120.3 | 35.4 / 446.4 | 11.4 / 116.2 | 14.4 / 165.9 |
+| received → enqueued (Mac) | 0.4 / 0.9 | 0.3 / 0.9 | 0.2 / 0.6 | 0.2 / 0.6 |
+| enqueued → displayed | 21.5 / 30.8 | 21.9 / 31.1 | 22.1 / 31.5 | 22.5 / 30.8 |
+| **capture → displayed** | **57.7 / 181.8** | **69.6 / 403.0** | **49.3 / 161.8** | **48.6 / 174.3** |
+| input sent → phone | 8.4 / 81.3 | 8.1 / 89.9 | 8.5 / 48.5 | 6.7 / 63.1 |
+| **input event → displayed** | **112.9 / 262.6** | **162.4 / 231.5** | **98.2 / 227.7** | **96.1 / 228.6** |
+| bitrate (median / peak s) | 8.4 / 18.0 Mbit/s | 9.1 / 22.6 Mbit/s | 6.3 / 13.6 Mbit/s | 6.7 / 13.4 Mbit/s |
+| key frames | 11 in 71 s, ~190 KB | 11 in 71 s, ~190 KB | 2 (on request) | 2 (on request) |
+
+Sharp on the same network: capture → displayed 67.3 / 305.3, 10.8 Mbit/s: fine on a good link, worse on a busy one.
+The stage the app can't change (the Mac's Wi-Fi stalls) still sets the 95th percentile.
+
+### Builds and checks
+
+- Android lint: 0 errors (48 warnings, as before). JVM unit tests: 65 passed, 0 failed (4 new, `FrameHeaderTest`).
+- Mac builds with no warnings; `codesign --verify --deep --strict` passes.
+- `dist/`: `Tellora-2.1.2-macOS.zip`, `Tellora-2.1.1-Android.apk`, `Tellora-2.0.2-Windows.zip`.
+- Installed: phone `adb install -r` (pairing kept, reconnected), Mac quit gracefully → `ditto` → `open` →
+  `pbs -update`; the helper was restarted from the Mac (`Started the helper … port 32621`, app `Connected to the
+  remote-control helper`).
+
+**Not verified:** the Quality picker and Settings section by hand (the same setting was exercised through the
+defaults the pickers write); a 120 Hz Mac display; the upgrade message from a version-2 helper (same code path as
+in 2.1.0's test).
+
+Cleanup: `DebugURLs`, `MirrorTiming` and the A/B defaults removed; the timing CSV deleted. The phone's Wi-Fi is on.
