@@ -503,18 +503,52 @@ only.
 
 | Type | Direction | Payload |
 |---|---|---|
-| `mirror_start` | Mac → phone | `{maxSize, bitrate, fps, mode?, width?, height?, dpi?}`: long side in pixels, bits/s, frames/s. `mode` is `"phone"` (default) or `"desktop"` (helper only; `width`/`height`/`dpi` size the desktop display). A second `mirror_start` while streaming switches mode. |
+| `mirror_start` | Mac → phone | `{maxSize, bitrate, fps, mode?, width?, height?, dpi?, ack?, timing?}`: long side in pixels, bits/s, frames/s. `mode` is `"phone"` (default) or `"desktop"` (helper only; `width`/`height`/`dpi` size the desktop display). `ack: true` (Mac 2.1.2+): number the frames and expect `mirror_ack` (see Flow control). `timing: true`: latency measurement (below). A second `mirror_start` while streaming switches mode or quality. |
 | `mirror_stop` | Mac → phone | `{}` |
 | `mirror_keyframe` | Mac → phone | `{}`: send a key frame now (after a decode error) |
+| `mirror_ack` | Mac → phone | `{sn}`: every frame up to send number `sn` has arrived. Only when `mirror_start.ack` was set and frames carry `sn`; at most one every 8 ms. |
 | `mirror_state` | phone → Mac | `{state, width?, height?, message?, source?, mode?}`; state is `asking`, `active`, `stopped`, `denied` or `error`; `source` is `"helper"` (no consent, input works) or `"projection"` (MediaProjection); `mode` is `"phone"` or `"desktop"`. Phones before 2.1 send neither. |
 
 Video goes in binary frames (same format as file data) with the header
 `{"type":"mirror_frame","key":bool,"pts":µs,"w":int,"h":int}` and an H.264
 Annex B payload. Key frames start with the SPS and PPS. Width and height change
-when the phone rotates (or the desktop is resized). When the network falls
-behind, the phone drops frames until the next key frame instead of queueing
-delay; the Mac likewise drops frames its display layer can't take yet and
-asks for a key frame.
+when the phone rotates (or the desktop is resized). With `mirror_start.ack`
+the header also has `"sn"`, the phone's send number (0, 1, 2, … per
+connection).
+
+**Quality.** The Mac's Smooth (default) / Sharp setting picks `maxSize` and
+`bitrate`: phone screen 1280 px at 6 Mbit/s or 1920 px at 12 Mbit/s; desktop
+1920 px at 10 Mbit/s or 2560 px at 16 Mbit/s; `fps` 60. The phone accepts
+480–3840 px and 1–20 Mbit/s.
+
+**Encoder (phone 2.1.1+).** H.264, no B-frames, `KEY_LOW_LATENCY` (and
+Qualcomm's vendor low-latency mode on `c2.qti.*`). If the encoder supports
+intra refresh, the picture is refreshed a stripe at a time over `fps` frames
+and there are no periodic key frames, so no 100–200 KB bursts; otherwise a
+key frame every 10 s. Key frames are also sent on request (start, a drop,
+`mirror_keyframe`). The last frame is repeated every 250 ms while the screen
+is still.
+
+**Flow control.** The phone never builds up delay: frames wait in a queue of
+3 at most; when it's full, frames are dropped until the next key frame, which
+is requested at once (at most every 500 ms). With `ack`, the phone also keeps
+the time since its oldest unacknowledged frame under 400 ms (Wi-Fi stalls of
+100–300 ms are normal and pass by themselves): past that, the
+network is behind, and it drops frames instead of filling the socket, then
+restarts at a key frame once the Mac has caught up. The Mac drops frames its
+display layer can't take yet and asks for a key frame (at most once a
+second); it decodes off its main thread, and with several frames arriving at
+once (after a Wi-Fi stall) only the newest is shown.
+
+**Latency measurement (debug).** With `mirror_start.timing`, frame headers
+also carry the phone's monotonic clock (`System.nanoTime`, µs): `n` frame
+number, `tc` captured, `te` encoded, `ta` received by the app from the
+helper, `tw` handed to the WebSocket; and, on the first changed frame after a
+`mirror_input` that has an `id`, `in` (that id), `ar` (the app got the
+input) and `ij` (the helper injected it). `mirror_clock` lines the clocks up:
+Mac → phone `{n}`, answered at once with `{n, t}` (phone µs); the Mac keeps
+the answer with the shortest round trip. Mac: `defaults write com.tellora.mac
+MirrorTiming -bool YES` logs a breakdown every 5 s (category `mirror-timing`).
 
 ## Remote control (sealed)
 
@@ -571,6 +605,8 @@ desktop display at the time of the `hello`. `mirror_helper_state.desktop` is
 the live value.
 
 **`mirror_input`** (`kind` and its fields):
+
+Any `mirror_input` may carry `id` (an integer) for latency measurement.
 
 | `kind` | Fields | Meaning |
 |---|---|---|
