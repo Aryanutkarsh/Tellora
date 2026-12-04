@@ -1,10 +1,12 @@
 package com.tellora.android.helper
 
+import android.media.MediaCodecInfo
 import android.os.Build
 import android.os.Looper
 import android.os.Process
 import android.util.Log
 import com.tellora.android.mirror.RemoteInput
+import com.tellora.android.mirror.VideoEncoder
 import org.json.JSONObject
 import java.io.BufferedInputStream
 import java.io.BufferedOutputStream
@@ -33,7 +35,7 @@ import kotlin.system.exitProcess
 object Helper {
 
     /** Bumped when the app ↔ helper commands change; the app restarts an older helper. */
-    const val VERSION = 2
+    const val VERSION = 3
 
     private const val TAG = ShellEnvironment.TAG
     private const val HANDSHAKE_TIMEOUT_MS = 5_000
@@ -152,6 +154,17 @@ object Helper {
         return Session(socket, input, output)
     }
 
+    /** Optional encoder settings from the `start` command (for measuring); absent ones stay automatic. */
+    private fun tuning(command: JSONObject) = VideoEncoder.Tuning(
+        keyFrameIntervalSec = if (command.has("keyFrameInterval")) command.optDouble("keyFrameInterval").toFloat() else null,
+        intraRefreshFrames = if (command.has("intraRefresh")) command.optInt("intraRefresh").coerceIn(0, 600) else null,
+        bitrateMode = when (command.optString("bitrateMode")) {
+            "vbr" -> MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_VBR
+            "cbr" -> MediaCodecInfo.EncoderCapabilities.BITRATE_MODE_CBR
+            else -> null
+        },
+    )
+
     private class Session(val socket: Socket, val input: DataInputStream, val output: DataOutputStream) {
 
         fun send(json: JSONObject) {
@@ -216,14 +229,20 @@ object Helper {
                         width = command.optInt("width", 1920),
                         height = command.optInt("height", 1080),
                         dpi = command.optInt("dpi", 200),
+                        tuning = tuning(command),
+                        timing = command.optBoolean("timing"),
                     ))
                 }
                 "stop" -> streamer.stop()
                 "keyframe" -> streamer.requestKeyFrame()
                 "resize" -> streamer.resize(command.optInt("width", 1920), command.optInt("height", 1080), command.optInt("dpi", 200))
                 "input" -> {
-                    val input = RemoteInput.parse(command.optJSONObject("input") ?: JSONObject()) ?: return
+                    val payload = command.optJSONObject("input") ?: JSONObject()
+                    val input = RemoteInput.parse(payload) ?: return
                     injector.handle(input, streamer.target)
+                    if (payload.has("id")) {
+                        streamer.inputInjected(payload.optLong("id"), command.optLong("ar"), VideoEncoder.nowUs())
+                    }
                 }
                 "exit" -> {
                     Log.i(TAG, "Exiting on request")

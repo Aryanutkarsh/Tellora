@@ -25,7 +25,13 @@ internal class Streamer(
         val width: Int,
         val height: Int,
         val dpi: Int,
-    )
+        val tuning: VideoEncoder.Tuning = VideoEncoder.Tuning(),
+        /** Add capture/encode times to each frame header (latency measurement). */
+        val timing: Boolean = false,
+    ) {
+        fun resized(width: Int, height: Int, dpi: Int) =
+            Config(mode, maxSize, bitrate, fps, width, height, dpi, tuning, timing)
+    }
 
     private val lock = Object()
     private var config: Config? = null
@@ -74,12 +80,12 @@ internal class Streamer(
         if (w == current.width && h == current.height) return
         val old = encoder
         val (vw, vh) = VideoEncoder.scaled(w, h, config.maxSize)
-        val newEncoder = VideoEncoder(vw, vh, config.bitrate, config.fps, frameSink(vw, vh))
+        val newEncoder = newEncoder(vw, vh, config)
         display.resize(w, h, dpi)
         display.surface = newEncoder.surface
         encoder = newEncoder
         old?.release()
-        this.config = Config(config.mode, config.maxSize, config.bitrate, config.fps, w, h, dpi)
+        this.config = config.resized(w, h, dpi)
         activeTarget = Injector.Target(current.displayId, w, h)
         Log.i(ShellEnvironment.TAG, "Desktop display resized to ${w}x$h/$dpi, video ${vw}x$vh")
         report(vw, vh)
@@ -90,7 +96,7 @@ internal class Streamer(
     private fun startPhone(config: Config) {
         val size = ShellEnvironment.displaySize(0) ?: throw IllegalStateException("No display 0")
         val (vw, vh) = VideoEncoder.scaled(size.width, size.height, config.maxSize)
-        val encoder = VideoEncoder(vw, vh, config.bitrate, config.fps, frameSink(vw, vh))
+        val encoder = newEncoder(vw, vh, config)
         this.encoder = encoder
         display = ShellEnvironment.mirrorDisplay("Tellora", vw, vh, 0, encoder.surface)
         activeTarget = Injector.Target(0, size.width, size.height)
@@ -142,7 +148,7 @@ internal class Streamer(
         val (w, h) = desktopSize(config.width, config.height)
         val dpi = config.dpi.coerceIn(120, 480)
         val (vw, vh) = VideoEncoder.scaled(w, h, config.maxSize)
-        val encoder = VideoEncoder(vw, vh, config.bitrate, config.fps, frameSink(vw, vh))
+        val encoder = newEncoder(vw, vh, config)
         this.encoder = encoder
         val display = ShellEnvironment.newDisplay("Tellora Desktop", w, h, dpi, encoder.surface, ShellEnvironment.DESKTOP_FLAGS)
         this.display = display
@@ -155,8 +161,43 @@ internal class Streamer(
 
     // MARK: Common
 
-    private fun frameSink(width: Int, height: Int): (ByteArray, Boolean, Long) -> Unit = { data, key, pts ->
-        onFrame(VideoEncoder.frameHeader(key, pts, width, height), data)
+    private fun newEncoder(width: Int, height: Int, config: Config) =
+        VideoEncoder(width, height, config.bitrate, config.fps, config.tuning, frameSink(width, height, config.timing))
+
+    // Latency measurement: frame numbers, and the last input waiting for the frame that shows it.
+    private var frameNumber = 0L
+    private class PendingInput(val id: Long, val appReceivedUs: Long, val injectedUs: Long)
+    @Volatile private var pendingInput: PendingInput? = null
+
+    /** An input with a measurement id was injected; tag the next changed frame with it. */
+    fun inputInjected(id: Long, appReceivedUs: Long, injectedUs: Long) {
+        pendingInput = PendingInput(id, appReceivedUs, injectedUs)
+    }
+
+    private fun frameSink(width: Int, height: Int, timing: Boolean): (ByteArray, Boolean, Long) -> Unit = { data, key, pts ->
+        val extra = if (timing) {
+            val encodedUs = VideoEncoder.nowUs()
+            val sb = StringBuilder(",\"n\":").append(frameNumber++)
+                .append(",\"tc\":").append(pts).append(",\"te\":").append(encodedUs)
+            val input = pendingInput
+            // The first frame captured after the input that isn't a repeat of the last (those are tiny).
+            if (input != null && pts >= input.injectedUs && data.size > CHANGED_FRAME_BYTES) {
+                pendingInput = null
+                sb.append(",\"in\":").append(input.id).append(",\"ar\":").append(input.appReceivedUs)
+                    .append(",\"ij\":").append(input.injectedUs)
+            } else if (input != null && encodedUs - input.injectedUs > 2_000_000) {
+                pendingInput = null
+            }
+            sb.toString()
+        } else {
+            ""
+        }
+        onFrame(VideoEncoder.frameHeader(key, pts, width, height, extra), data)
+    }
+
+    private companion object {
+        /** Repeated frames of a still screen encode to a few hundred bytes. */
+        const val CHANGED_FRAME_BYTES = 1200
     }
 
     private fun report(videoWidth: Int, videoHeight: Int) {

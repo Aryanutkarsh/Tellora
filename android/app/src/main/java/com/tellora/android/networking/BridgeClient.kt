@@ -24,6 +24,7 @@ import com.tellora.android.files.FileTransfers
 import com.tellora.android.findphone.FindPhone
 import com.tellora.android.mirror.HelperLink
 import com.tellora.android.mirror.ScreenMirror
+import com.tellora.android.mirror.VideoEncoder
 import com.tellora.android.status.DeviceStatus
 import com.tellora.android.notifications.NotifyListener
 import com.tellora.android.pairing.PairingOffer
@@ -147,11 +148,18 @@ object BridgeClient {
     }
 
     /** Sends an encrypted binary frame (file data), waiting until it's written. */
-    suspend fun sendBinary(header: ByteArray, payload: ByteArray, length: Int) {
+    suspend fun sendBinary(
+        header: ByteArray,
+        payload: ByteArray,
+        length: Int,
+        /** Changes the header just before sealing (latency measurement stamps it). */
+        stamp: ((ByteArray) -> ByteArray)? = null,
+    ) {
         val session = activeSession ?: throw NotConnectedException()
         val channel = activeChannel ?: throw NotConnectedException()
         sendLock.withLock {
-            session.send(Frame.Binary(true, BinaryFrame.seal(header, payload, length, channel)))
+            val h = stamp?.invoke(header) ?: header
+            session.send(Frame.Binary(true, BinaryFrame.seal(h, payload, length, channel)))
         }
     }
 
@@ -732,7 +740,9 @@ object BridgeClient {
         channel: SecureChannel,
     ) {
         when (message.type) {
-            Protocol.Type.PING -> sendSealed(channel, Protocol.Type.PONG, re = message.id)
+            // Answered without holding up this loop: the send may wait behind a video frame,
+            // and input for the helper must not wait behind the answer.
+            Protocol.Type.PING -> launch { sendSealed(channel, Protocol.Type.PONG, re = message.id) }
             Protocol.Type.PONG -> Unit
             Protocol.Type.ERROR -> Log.w(TAG, "Mac reported error: ${message.payload}")
 
@@ -772,6 +782,12 @@ object BridgeClient {
             in FileTransfers.MESSAGE_TYPES -> FileTransfers.handleJson(message.type, message.payload)
 
             FindPhone.RING -> FindPhone.handle(message.payload)
+
+            // Latency measurement: answer at once with this phone's clock, so the Mac can line up the times.
+            ScreenMirror.CLOCK -> {
+                val reply = JSONObject().put("n", message.payload.optLong("n")).put("t", VideoEncoder.nowUs())
+                launch { sendSealed(channel, ScreenMirror.CLOCK, reply) }
+            }
 
             in ScreenMirror.MESSAGE_TYPES -> ScreenMirror.handle(message.type, message.payload)
 
