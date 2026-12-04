@@ -135,6 +135,9 @@ private struct PhoneCard: View {
                         MirrorButton()
                         RingButton()
                     }
+                    if connection.remote.phoneSupportsIt {
+                        RemoteControlPanel(compact: true)
+                    }
                     BatteryGauge(level: status.battery, charging: status.charging,
                                  plugged: status.plugged == true)
                     if let network = status.network {

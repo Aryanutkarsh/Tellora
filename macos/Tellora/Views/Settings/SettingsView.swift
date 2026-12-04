@@ -1,3 +1,4 @@
+import AppKit
 import ServiceManagement
 import SwiftUI
 
@@ -69,6 +70,11 @@ struct SettingsView: View {
                 Text("Tellora connects your Android phone to your Mac over your local Wi-Fi or the phone's hotspot. Nothing goes through the internet or a cloud service.")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+                Text("Remote control uses Android's adb (Android SDK Platform-Tools, © The Android Open Source Project, Apache License 2.0), bundled in the app, and a phone-side technique from scrcpy (© Genymobile and Romain Vimont, Apache License 2.0).")
+                    .font(.caption)
+                    .foregroundStyle(.secondary)
+                Button("adb License and Notices") { openADBNotice() }
+                    .controlSize(.small)
             }
         }
         .formStyle(.grouped)
@@ -79,6 +85,12 @@ struct SettingsView: View {
         .onAppear {
             launchAtLogin = SMAppService.mainApp.status == .enabled
             macAddress = NetworkInfo.primaryIPv4()
+        }
+    }
+
+    private func openADBNotice() {
+        if let url = Bundle.main.url(forResource: "adb-NOTICE", withExtension: "txt") {
+            NSWorkspace.shared.open(url)
         }
     }
 

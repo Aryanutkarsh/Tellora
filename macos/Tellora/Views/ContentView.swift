@@ -26,6 +26,7 @@ enum DashboardSection: String, CaseIterable, Identifiable {
 
 struct ContentView: View {
     @Environment(ConnectionManager.self) private var connection
+    @Environment(\.openWindow) private var openWindow
     @State private var selection: DashboardSection? = .overview
 
     var body: some View {
@@ -48,6 +49,9 @@ struct ContentView: View {
             .safeAreaInset(edge: .bottom) {
                 SidebarConnectionBadge()
                     .padding(12)
+            }
+            .onReceive(NotificationCenter.default.publisher(for: .openMirrorWindow)) { _ in
+                openWindow(id: "mirror")
             }
         } detail: {
             switch selection ?? .overview {

@@ -4,6 +4,19 @@
      "Send to Phone" in Finder: Services menu, Open With, and Dock-icon drops. -->
 <plist version="1.0">
 <dict>
+	<!-- tellora-mac://… : debug commands for testing remote control, only when
+	     "defaults write com.tellora.mac DebugURLs -bool YES" is set. -->
+	<key>CFBundleURLTypes</key>
+	<array>
+		<dict>
+			<key>CFBundleURLName</key>
+			<string>com.tellora.mac.debug</string>
+			<key>CFBundleURLSchemes</key>
+			<array>
+				<string>tellora-mac</string>
+			</array>
+		</dict>
+	</array>
 	<key>CFBundleDocumentTypes</key>
 	<array>
 		<dict>

@@ -40,6 +40,7 @@ final class ConnectionManager {
     let clipboard: ClipboardService
     let files: FileTransferService
     let mirror = MirrorService()
+    let remote = RemoteControlService()
 
     // MARK: Timing
 
@@ -101,6 +102,7 @@ final class ConnectionManager {
         calls.connection = self
         clipboard.connection = self
         mirror.attach(self)
+        remote.attach(self)
         calls.onMissedCall = { [weak notifications] call in notifications?.showMissedCall(call) }
     }
 
@@ -280,6 +282,7 @@ final class ConnectionManager {
         clipboard.phoneDisconnected()
         files.phoneDisconnected()
         mirror.phoneDisconnected()
+        remote.phoneDisconnected()
         record(reason)
         log.notice("Session with \(host, privacy: .public) ended: \(reason, privacy: .public)")
         if listener != nil { state = .waitingForPhone }
@@ -423,6 +426,7 @@ final class ConnectionManager {
         state = .connected(host: session.host)
         clipboard.phoneConnected()
         files.phoneConnected()
+        remote.phoneConnected(hello)
         record("Connected to \(hello.deviceName) at \(session.host) (encrypted).")
         log.notice("Authenticated \(hello.deviceName, privacy: .public) (\(hello.model, privacy: .public))")
     }
@@ -445,7 +449,8 @@ final class ConnectionManager {
                !calls.handle(type: header.type, raw: raw),
                !clipboard.handle(type: header.type, raw: raw),
                !files.handle(type: header.type, raw: raw),
-               !mirror.handle(type: header.type, raw: raw) {
+               !mirror.handle(type: header.type, raw: raw),
+               !remote.handle(type: header.type, raw: raw) {
                 log.info("Unhandled message type \(header.type, privacy: .public)")
             }
         default:

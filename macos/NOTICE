@@ -1,0 +1,17 @@
+Tellora for Mac
+===============
+
+Tellora.app/Contents/Helpers/adb is the Android Debug Bridge from the Android
+SDK Platform-Tools, copied unmodified into the app by scripts/bundle-adb.sh
+and re-signed to run inside Tellora's App Sandbox. It is used to start
+Tellora's remote-control helper on the phone over USB.
+
+Android SDK Platform-Tools (adb)
+Copyright (C) The Android Open Source Project
+Licensed under the Apache License, Version 2.0
+https://developer.android.com/tools/releases/platform-tools
+https://www.apache.org/licenses/LICENSE-2.0
+
+The full NOTICE file shipped with Platform-Tools is bundled as
+Tellora.app/Contents/Resources/adb-NOTICE.txt (Settings → About →
+"adb License and Notices").

@@ -1,4 +1,5 @@
 import AppKit
+import os
 
 /// Receives files to send to the phone from Finder: the "Send to Phone"
 /// service (right-click → Services), Open With → Tellora, and files
@@ -15,9 +16,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSUpdateDynamicServices()
     }
 
-    /// Open With → Tellora, and drops on the Dock icon.
+    /// Open With → Tellora, and drops on the Dock icon; also `tellora-mac://` debug commands.
     func application(_ application: NSApplication, open urls: [URL]) {
-        SendToPhone.send(urls)
+        let files = urls.filter(\.isFileURL)
+        if !files.isEmpty { SendToPhone.send(files) }
+        for url in urls where url.scheme == "tellora-mac" { DebugCommands.run(url) }
     }
 }
 
@@ -53,4 +56,78 @@ enum SendToPhone {
                                                 body: "\(count) will be sent when the phone connects.")
         }
     }
+}
+
+/// `tellora-mac://` commands for testing remote control from the command line
+/// (`open tellora-mac://start-remote`). Off unless
+/// `defaults write com.tellora.mac DebugURLs -bool YES`, so a web page can't
+/// drive the phone.
+///
+/// - `start-remote`: the Start Remote Control button
+/// - `stop-remote`: ends the helper on the phone
+/// - `mirror?mode=phone|desktop`: start mirroring (without a window)
+/// - `stop-mirror`
+/// - `window`: open the Phone Screen window (needs the main window open)
+/// - `key?code=3`: an Android key press
+/// - `tap?x=0.5&y=0.5`: a tap at 0…1 across the screen
+/// - `swipe?x0=0.5&y0=0.8&x1=0.5&y1=0.3`
+/// - `scroll?x=0.5&y=0.5&dy=-2`
+/// - `text?t=hello`
+/// - `wake`
+enum DebugCommands {
+    static func run(_ url: URL) {
+        let log = Logger(subsystem: "com.tellora.mac", category: "debug")
+        guard UserDefaults.standard.bool(forKey: "DebugURLs") else {
+            log.notice("Ignored \(url.absoluteString, privacy: .public): debug URLs are off")
+            return
+        }
+        let connection = ConnectionManager.shared
+        let items = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
+        func value(_ name: String) -> String? { items.first { $0.name == name }?.value }
+        func number(_ name: String, _ fallback: Double) -> Double { value(name).flatMap(Double.init) ?? fallback }
+        log.notice("Debug command \(url.absoluteString, privacy: .public)")
+        switch url.host() ?? "" {
+        case "start-remote":
+            connection.remote.start()
+        case "stop-remote":
+            connection.remote.stopHelper()
+        case "mirror":
+            connection.mirror.start(mode: value("mode") == "desktop" ? .desktop : .phone)
+        case "stop-mirror":
+            connection.mirror.stop()
+        case "window":
+            NotificationCenter.default.post(name: .openMirrorWindow, object: nil)
+        case "key":
+            connection.mirror.sendDebugInput(.key(Int(number("code", 3))))
+        case "tap":
+            let p = CGPoint(x: number("x", 0.5), y: number("y", 0.5))
+            connection.mirror.sendDebugInput(.touch("down", p))
+            connection.mirror.sendDebugInput(.touch("up", p))
+        case "swipe":
+            let x0 = number("x0", 0.5), y0 = number("y0", 0.8), x1 = number("x1", 0.5), y1 = number("y1", 0.3)
+            Task {
+                connection.mirror.sendDebugInput(.touch("down", CGPoint(x: x0, y: y0)))
+                for i in 1...10 {
+                    try? await Task.sleep(for: .milliseconds(20))
+                    let t = Double(i) / 10
+                    connection.mirror.sendDebugInput(.touch("move", CGPoint(x: x0 + (x1 - x0) * t, y: y0 + (y1 - y0) * t)))
+                }
+                connection.mirror.sendDebugInput(.touch("up", CGPoint(x: x1, y: y1)))
+            }
+        case "scroll":
+            connection.mirror.sendDebugInput(.scroll(CGPoint(x: number("x", 0.5), y: number("y", 0.5)),
+                                                     dx: number("dx", 0), dy: number("dy", -1)))
+        case "text":
+            connection.mirror.sendDebugInput(.text(value("t") ?? ""))
+        case "wake":
+            connection.mirror.sendDebugInput(.wake)
+        default:
+            log.notice("Unknown debug command")
+        }
+    }
+}
+
+extension Notification.Name {
+    /// Debug: asks the main window to open the Phone Screen window.
+    static let openMirrorWindow = Notification.Name("TelloraOpenMirrorWindow")
 }
