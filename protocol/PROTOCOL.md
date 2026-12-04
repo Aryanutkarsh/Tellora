@@ -99,8 +99,8 @@ Every message has this shape:
 
 ```
 Phone                                   Mac
+ |<------- hello {deviceId, nonce_m} ---|   sent as soon as the connection opens
  |-- hello {deviceId, nonce_p} -------->|   both nonces: 32 random bytes, base64
- |<------- hello {deviceId, nonce_m} ---|
  |-- auth {deviceId, mode, proof_p} --->|   mode: "pair" | "reconnect"
  |<-------------- auth_ok {proof_m} ----|
  |<========= sealed messages ==========>|
@@ -109,8 +109,15 @@ Phone                                   Mac
 - `proof_p = HMAC-SHA256(K, "nb-auth-phone" ‖ nonce_m ‖ nonce_p ‖ phoneId)`
 - `proof_m = HMAC-SHA256(K, "nb-auth-mac" ‖ nonce_p ‖ nonce_m ‖ macId)`
 - `‖` is byte concatenation; labels and ids are UTF-8; nonces are raw bytes.
-- The phone checks the Mac's `deviceId` against the paired (or QR) Mac id
-  before sending `auth`, and verifies `proof_m` before trusting the Mac.
+- **Identity first.** The server (Mac, and the Windows app) sends its
+  `hello` as soon as the connection opens, without waiting for the phone.
+  The phone reads it and checks its `deviceId` against the paired (or QR)
+  computer id **before sending anything about itself**. On a mismatch it
+  closes the connection having sent nothing, skips that address for 10
+  minutes and searches again at once (another Tellora computer on a shared
+  Wi-Fi is not a failure and doesn't grow the backoff). Phone apps before
+  2.0.4 sent their `hello` first; servers accept either order.
+- The phone verifies `proof_m` before trusting the Mac.
 - The Mac picks `K` by mode: the active QR secret for `pair`, the stored key
   for `reconnect`. Errors: `not_pairing` (no valid QR code), `not_paired`
   (unknown phone; the phone then forgets its pairing), `auth_failed`
@@ -145,8 +152,9 @@ Cross-implementation test vectors: `android/app/src/androidTest/…/SecureChanne
 ```
 Phone (client)                         Mac (server)
  |------ WebSocket upgrade ------------>|
- |------ hello / auth (see Security) -->|
- |<----------------- hello / auth_ok ---|
+ |<------------------------------ hello |   identity first (see Security)
+ |------ hello / auth ----------------->|
+ |<---------------------------- auth_ok |
  |                                      |
  |<----------------- ping (every 15 s) -|   sealed
  |------ pong (re=ping.id) ------------>|   sealed
@@ -354,7 +362,10 @@ silenced (system-only permission), and emergency calls can't be ended.
 
 ## Clipboard (sealed)
 
-Plain text only, up to 200,000 characters.
+Plain text only, up to **200,000 UTF-16 code units** (an emoji outside the
+BMP counts as 2; Swift `text.utf16.count`, Kotlin `String.length`). The
+sender doesn't send longer text; a receiver that gets it anyway answers
+`clipboard_ack` with `ok: false` and a message saying it's too long.
 
 | Type | Direction | Payload |
 |---|---|---|
