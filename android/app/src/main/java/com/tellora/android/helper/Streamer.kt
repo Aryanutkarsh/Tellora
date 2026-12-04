@@ -132,9 +132,9 @@ internal class Streamer(
     // MARK: Desktop
 
     private fun desktopSize(width: Int, height: Int): Pair<Int, Int> {
-        // Even sizes within reason; the encoder input is scaled separately.
-        val w = (width.coerceIn(640, 3840) / 2) * 2
-        val h = (height.coerceIn(480, 2160) / 2) * 2
+        // Multiples of 16, like the encoder's, so the video isn't stretched.
+        val w = (width.coerceIn(640, 3840) / 16) * 16
+        val h = (height.coerceIn(480, 2160) / 16) * 16
         return w to h
     }
 

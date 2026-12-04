@@ -5,12 +5,21 @@ import android.util.Log
 /** Desktop mode: what to do with a freshly created desktop display. */
 internal object Desktop {
 
+    /** WindowConfiguration.WINDOWING_MODE_FREEFORM */
+    private const val WINDOWING_MODE_FREEFORM = 5
+
     /**
-     * Called once the desktop display exists. With system decorations the
-     * system starts the secondary-display home (Samsung's launcher) by itself;
-     * this only makes sure something is shown if it doesn't.
+     * Called once the desktop display exists. It is switched to freeform
+     * windowing (a per-display setting that goes away with the display; no
+     * global setting changes and no reboot): apps then open in resizable
+     * windows, and Samsung's secondary-display home
+     * (com.honeyspace.dexservice.SecondaryLauncher) shows its DeX-style
+     * taskbar. The system starts that home by itself on a display with
+     * system decorations; this starts it if it hasn't appeared.
      */
     fun prepare(displayId: Int) {
+        val mode = shell("cmd", "window", "set-display-windowing-mode", "-d", "$displayId", "$WINDOWING_MODE_FREEFORM")
+        Log.i(ShellEnvironment.TAG, "Display $displayId windowing: ${shell("cmd", "window", "get-display-windowing-mode", "-d", "$displayId")?.trim() ?: mode}")
         Thread({
             Thread.sleep(1500)
             if (!hasActivity(displayId)) {
