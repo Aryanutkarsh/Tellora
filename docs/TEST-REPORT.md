@@ -255,3 +255,63 @@ On service start, partials untouched for over 24 h are deleted: `Partial files: 
 
 Cleanup: both `tt-fix47-*` files deleted from the phone (MediaStore and `rm`); the Mac scratch files were
 deleted; the Mac clipboard was restored to its original (empty) state. The phone's Wi-Fi is on.
+
+## Faster reconnect (2.0.5)
+
+Phone app 2.0.5 (versionCode 16, release-signed, `adb install -r`, pairing kept); Mac app unchanged (2.0.4).
+Retested 2026-12-04 on the same S24 and Mac, on the home router network.
+
+What changed on the phone:
+- **Readiness instead of a fixed 1.5 s wait.** A network that comes up is acted on when it can carry the
+  connection: Wi-Fi has a local IPv4 address in its LinkProperties *and* is the default network; the hotspot
+  (`WIFI_AP_STATE_CHANGED` enabled) has an address on its swlan/ap interface. The wait is capped at 6 s. A lost
+  network is checked at once. Log: `Network ready after X ms (…)`.
+  On the first try, readiness was "has an IPv4 address" only. The Mac then stayed unreachable for about 2.5 s more,
+  until Wi-Fi was validated and replaced mobile data as the default network (the phone's sockets aren't bound to a
+  network). That version averaged 10.3 s (4.4–12.3 s), which is why the default-network condition was added.
+- **The computer's address per network.** Network key = local subnet (e.g. `10.104.216.0/21`, `10.63.122.0/24`),
+  taken from the local address the system routes to the computer from. Up to 8 networks, oldest dropped. Search
+  order: the remembered host of every network the phone is on now (hotspot first, 1.2 s each), then the old global
+  last host, then the scans. The old single `macHost` was migrated on first start (`Remembered 10.104.218.184 for
+  10.104.216.0/21 (moved from the single last host)`). Forgetting the computer, or pairing a new one, clears it.
+- **Second pass.** Right after a network comes up, if the quick pass finds nothing, the phone waits up to 2 s (less
+  if a network becomes ready meanwhile) and runs the quick pass once more before the wide scan. A wide scan stops early
+  when a network becomes ready, so the next search starts at once.
+
+**10 Wi-Fi off/on cycles** (gaps 3, 5, 10, 20, 3, 5, 10, 20, 3, 5 s), from the `svc wifi enable` time (phone clock)
+to `Connected to`:
+
+| | min | avg | max | wide scans | any scan |
+|---|---|---|---|---|---|
+| 2.0.4 baseline (5 cycles + one mid-transfer reconnect) | 8.0 s | 8.6 s | 9.3 s (27 s outlier) | 1 (the outlier) | every reconnect |
+| 2.0.5 final build | **3.6 s** | **4.6 s** | **7.6 s** | **0** | **0** |
+| 2.0.5, same readiness rule, earlier build (2nd-pass pause not cut short) | 3.9 s | 6.6 s | 9.9 s | 0 | 0 |
+
+Per cycle (final build): 3.62, 3.97, 4.53, 7.63, 3.98, 4.02, 4.09, 6.67, 3.90, 3.94 s. The two slow ones followed the
+20 s gaps; in all ten, the connection started within 0.3 s of `Network ready`, so the rest is Wi-Fi joining and
+being validated. Every reconnect went `Network ready after ~200 ms (network available: wlan0 10.104.218.183/21)` →
+`Trying remembered host 10.104.218.184 for 10.104.216.0/21` → `Connecting` → `Connected`, with no scan.
+While Wi-Fi was off, the quick pass logged `Second pass: …` (mobile data coming up counts as a network change);
+with no local network that costs nothing but 2 s of waiting.
+
+**Regression:**
+- 150,000-byte file Mac → phone through the Services path (`NSPerformService("Send to Phone", …)`): saved, SHA-256 matches.
+- Clipboard Mac → phone: phone `Clipboard set from Mac (17 chars)`, Mac `Phone set its clipboard`. The Mac clipboard was
+  restored afterwards (SHA-1 matches the saved copy).
+- Watchdog: after every reconnect a "network lost" (mobile data dropped) arrived while connected, so the liveness probe
+  ran (`Network change (network lost): checking the connection`), and the Mac answered: no false disconnects in 10 cycles.
+  A dead connection that the phone must detect itself (silence or an unanswered probe) could not be produced without
+  disturbing the Mac or its network; that code is unchanged.
+- Android lint: 0 errors (46 warnings, as before). JVM unit tests: 30 passed, 0 failed (17 new in `NetworkMemoryTest`:
+  subnet keys, the host memory's store/lookup order/cap/encoding/migration, the readiness and second-pass rules).
+
+**Not verified on the devices:** switching to the phone's hotspot (the Mac would have to change Wi-Fi network). The
+hotspot readiness (`WIFI_AP_STATE_CHANGED` → swlan/ap address) and the per-network lookup order (hotspot first) are
+covered by unit tests and code reading only.
+
+**Note:** after `adb install -r`, Android skipped the `MY_PACKAGE_REPLACED` broadcast twice (`mBroadcastConsumerSkip`
+in `dumpsys activity broadcasts`), so the bridge didn't restart by itself; `am start` of the main activity started it.
+The first install of 2.0.5 restarted on its own.
+
+Cleanup: `tt-fast205.bin` deleted from the phone (MediaStore and `rm`); the `tt-` scratch files on the Mac were deleted;
+the Mac clipboard was restored. The phone's Wi-Fi is on.
