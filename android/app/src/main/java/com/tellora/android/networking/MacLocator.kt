@@ -1,5 +1,6 @@
 package com.tellora.android.networking
 
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -16,25 +17,65 @@ import java.net.NetworkInterface
 import java.net.Socket
 
 /**
- * Finds the Mac on the phone's local networks (normally the hotspot).
+ * Finds the computer on the phone's local networks (Wi-Fi or the phone's
+ * hotspot).
  *
  * The phone can open connections to hotspot clients, but the hotspot
  * firewall blocks clients from connecting to the phone, so the phone looks
- * for the Mac: first at the last address that worked, then by trying the
- * Tellora port on every address of each local subnet.
+ * for the computer: first at the last address that worked, then by trying
+ * the Tellora port on every address of each local subnet. Addresses where a
+ * different Tellora computer answered are skipped for a while ([wrongHosts]).
  */
 object MacLocator {
 
     private const val TAG = "Tellora"
 
-    suspend fun find(lastKnownHost: String?): String? = withContext(Dispatchers.IO) {
-        if (lastKnownHost != null && isPortOpen(lastKnownHost, 1500)) return@withContext lastKnownHost
+    /** Hosts where another Tellora computer answered recently. */
+    val wrongHosts = WrongHosts(clock = { SystemClock.elapsedRealtime() })
+
+    /** Remembers that the computer [seenId] answered at [host], so scans skip it. */
+    fun markWrongComputer(host: String, seenId: String) {
+        wrongHosts.mark(host, seenId)
+        Log.i(TAG, "Skipping $host for ${WrongHosts.DEFAULT_TTL_MS / 60_000} min: a different computer answered there")
+    }
+
+    /**
+     * Finds a host with the Tellora port open, skipping addresses where a
+     * computer other than [expectedId] answered recently.
+     */
+    suspend fun find(lastKnownHost: String?, expectedId: String?): String? = withContext(Dispatchers.IO) {
+        if (lastKnownHost != null) {
+            if (wrongHosts.isWrong(lastKnownHost, expectedId)) {
+                Log.i(TAG, "Skipped $lastKnownHost: a different computer answered there recently")
+            } else if (isPortOpen(lastKnownHost, 1500)) {
+                return@withContext lastKnownHost
+            }
+        }
 
         val (nearby, wider) = candidateHosts()
         // Gently first: too many probes at once flood the Wi-Fi with ARP
-        // requests and the Mac's answer gets lost.
-        scan(nearby.filter { it != lastKnownHost }, parallel = 48, timeoutMs = 700)
-            ?: scan(wider.filter { it != lastKnownHost }, parallel = 64, timeoutMs = 700)
+        // requests and the computer's answer gets lost.
+        scan(usable(nearby, lastKnownHost, expectedId), parallel = 48, timeoutMs = 700)
+            ?: scan(usable(wider, lastKnownHost, expectedId), parallel = 64, timeoutMs = 700)
+    }
+
+    /** True if [host] answers and isn't known to be a different computer. */
+    suspend fun isReachable(host: String, expectedId: String?): Boolean {
+        if (wrongHosts.isWrong(host, expectedId)) {
+            Log.i(TAG, "Skipped $host: a different computer answered there recently")
+            return false
+        }
+        return withContext(Dispatchers.IO) { isPortOpen(host, 1500) }
+    }
+
+    private fun usable(hosts: List<String>, lastKnownHost: String?, expectedId: String?): List<String> {
+        val candidates = hosts.filter { it != lastKnownHost }
+        val kept = wrongHosts.filter(candidates, expectedId)
+        if (kept.size != candidates.size) {
+            val skipped = candidates - kept.toSet()
+            Log.i(TAG, "Skipped ${skipped.joinToString()}: a different computer answered there recently")
+        }
+        return kept
     }
 
     private suspend fun scan(hosts: List<String>, parallel: Int, timeoutMs: Int): String? {
@@ -106,8 +147,6 @@ object MacLocator {
         val network = own and mask
         return (network + 1) until (network or mask.inv())
     }
-
-    suspend fun isReachable(host: String): Boolean = withContext(Dispatchers.IO) { isPortOpen(host, 1500) }
 
     fun isPortOpen(host: String, timeoutMs: Int): Boolean =
         try {

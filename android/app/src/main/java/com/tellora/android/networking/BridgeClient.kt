@@ -56,12 +56,15 @@ import org.json.JSONObject
 import kotlin.math.min
 
 /**
- * Keeps the phone connected to its paired Mac. The Mac runs the WebSocket
- * server; the phone finds it on the hotspot ([MacLocator]) and connects.
+ * Keeps the phone connected to its paired computer. The computer runs the
+ * WebSocket server; the phone finds it on the Wi-Fi or its hotspot
+ * ([MacLocator]) and connects.
  *
- * Each connection: `hello` both ways (with fresh nonces), then `auth`
- * (first-time pairing with the QR secret, or reconnect with the stored key),
- * the Mac's `auth_ok`, and from then on only encrypted `sealed` messages.
+ * Each connection: the computer's `hello` first (its id and a fresh nonce),
+ * checked against the paired computer before the phone says anything about
+ * itself; then the phone's `hello` and `auth` (first-time pairing with the QR
+ * secret, or reconnect with the stored key), the computer's `auth_ok`, and
+ * from then on only encrypted `sealed` messages.
  */
 object BridgeClient {
 
@@ -141,6 +144,13 @@ object BridgeClient {
             session.send(Frame.Binary(true, BinaryFrame.seal(header, payload, length, channel)))
         }
     }
+
+    /**
+     * The computer at [host] isn't the one we're paired with (its `hello`
+     * named [seenId]). Nothing about the phone was sent to it.
+     */
+    private class WrongComputer(val host: String, val seenId: String) :
+        Exception("A different computer answered at $host.")
 
     /** The server said the pairing is gone or the code is unusable. */
     private class PairingRejected(val code: String, message: String) : Exception(message)
@@ -286,14 +296,15 @@ object BridgeClient {
 
             // A QR code names the Mac's address; otherwise find the paired Mac.
             _state.value = lostReason?.let { State.Reconnecting(it) } ?: State.Searching
+            val expectedId = offer?.macId ?: paired?.macId
             val host = if (offer != null) {
-                if (MacLocator.isReachable(offer.host)) offer.host else MacLocator.find(null)
+                if (MacLocator.isReachable(offer.host, expectedId)) offer.host else MacLocator.find(null, expectedId)
             } else {
-                MacLocator.find(paired?.lastHost)
+                MacLocator.find(paired?.lastHost, expectedId)
             }
 
             val reason = if (host == null) {
-                "Computer not found. Open Tellora on the computer and join this phone's hotspot."
+                NOT_FOUND_MESSAGE
             } else {
                 try {
                     if (session(context, host, offer)) {
@@ -303,6 +314,10 @@ object BridgeClient {
                     "Connection to the computer closed."
                 } catch (e: CancellationException) {
                     throw e
+                } catch (e: WrongComputer) {
+                    // Not a failure: skip that address and look again now.
+                    MacLocator.markWrongComputer(e.host, e.seenId)
+                    continue
                 } catch (e: ConnectionLost) {
                     // It was working: look again straight away.
                     Log.w(TAG, "Connection lost: ${e.message}")
@@ -341,6 +356,10 @@ object BridgeClient {
         }
     }
 
+    /** Shown while the computer can't be found, on Wi-Fi or the hotspot alike. */
+    private const val NOT_FOUND_MESSAGE =
+        "Computer not found. Open Tellora on your computer and connect it to the same Wi-Fi or to this phone's hotspot."
+
     /** Waits up to [ms], or until [wakeUp] is called. */
     private suspend fun pause(ms: Long) {
         withTimeoutOrNull(ms) { wake.receive() }
@@ -368,14 +387,9 @@ object BridgeClient {
         coroutineScope {
         val socket = launch {
         http.webSocket(host = host, port = offer?.port ?: NetworkConfig.PORT, path = NetworkConfig.SERVER_PATH) {
-            send(Protocol.encode(Protocol.Type.HELLO, Protocol.helloPayload(
-                deviceId = phoneId,
-                deviceName = deviceName(context),
-                model = "${Build.MANUFACTURER} ${Build.MODEL}",
-                appVersion = appVersion(context),
-                nonce = Base64.encodeToString(phoneNonce, Base64.NO_WRAP),
-            )))
-
+            // Identity first: the server (Mac and Windows alike) sends its
+            // hello as soon as the connection opens. The phone sends its own
+            // only after checking that hello names the paired computer.
             val handshakeTimer = launch {
                 delay(HANDSHAKE_TIMEOUT_MS)
                 if (!connected) {
@@ -422,14 +436,26 @@ object BridgeClient {
 
                 when (message.type) {
                     Protocol.Type.HELLO -> {
+                        if (macNonce != null) throw IllegalStateException("The computer said hello twice.")
                         val macId = message.payload.optString("deviceId")
                         if (expectedMacId != null && macId != expectedMacId) {
-                            throw IllegalStateException("A different computer answered at $host.")
+                            Log.w(TAG, "Rejected $host: a different computer answered (id ${macId.take(8)}…); " +
+                                "closed without sending this phone's hello")
+                            runCatching { close(CloseReason(CloseReason.Codes.NORMAL, "Wrong computer")) }
+                            throw WrongComputer(host, macId)
                         }
-                        macNonce = Base64.decode(message.payload.optString("nonce"), Base64.DEFAULT)
+                        val nonceBytes = Base64.decode(message.payload.optString("nonce"), Base64.DEFAULT)
+                        macNonce = nonceBytes
                         macName = message.payload.optString("deviceName", "Computer")
                         macModel = message.payload.optString("model", "")
-                        val proof = SecureChannel.proof(key, "nb-auth-phone", macNonce!!, phoneNonce, phoneId)
+                        send(Protocol.encode(Protocol.Type.HELLO, Protocol.helloPayload(
+                            deviceId = phoneId,
+                            deviceName = deviceName(context),
+                            model = "${Build.MANUFACTURER} ${Build.MODEL}",
+                            appVersion = appVersion(context),
+                            nonce = Base64.encodeToString(phoneNonce, Base64.NO_WRAP),
+                        )))
+                        val proof = SecureChannel.proof(key, "nb-auth-phone", nonceBytes, phoneNonce, phoneId)
                         send(Protocol.encode(Protocol.Type.AUTH, Protocol.authPayload(
                             deviceId = phoneId,
                             mode = if (pairingMode) "pair" else "reconnect",
