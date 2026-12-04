@@ -196,8 +196,14 @@ struct RemoteControlPanel: View {
                 }
                 Button("Cancel") { remote.cancel() }.controlSize(.small)
             case .ready:
-                status("Ready, you can unplug the cable", symbol: "checkmark.circle.fill", progress: false)
-                    .foregroundStyle(.green)
+                // The cable hint only makes sense just after starting (the phone
+                // is still plugged in); afterwards it just says it's on.
+                TimelineView(.periodic(from: .now, by: 5)) { context in
+                    let fresh = remote.readySince.map { context.date.timeIntervalSince($0) < 60 } ?? false
+                    status(fresh ? "Ready, you can unplug the cable" : "Remote control is on",
+                           symbol: "checkmark.circle.fill", progress: false)
+                        .foregroundStyle(.green)
+                }
             case .failed(let message, let hint):
                 Label(message, systemImage: "exclamationmark.triangle.fill")
                     .foregroundStyle(.red)

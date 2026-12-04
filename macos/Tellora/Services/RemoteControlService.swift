@@ -161,6 +161,9 @@ final class RemoteControlService {
     private(set) var phase: Phase = .idle
     /// The phone app is connected to a running helper.
     private(set) var helperReady = false
+    /// When remote control last became ready from "Start", to show the
+    /// "you can unplug the cable" hint only right after starting.
+    private(set) var readySince: Date?
     /// The helper can create a desktop display.
     private(set) var desktopSupported = false
     /// Why the helper is gone, when it was running before (e.g. the phone restarted).
@@ -204,7 +207,10 @@ final class RemoteControlService {
             helperReady = true
             goneMessage = nil
             desktopSupported = payload.desktop ?? false
-            if case .starting = phase { phase = .ready }
+            if case .starting = phase {
+                phase = .ready
+                readySince = .now
+            }
         case "connecting":
             break
         case "gone":
