@@ -298,10 +298,11 @@ final class ConnectionManager {
                 text = t
             case .binary(let data):
                 lastMessageAt = .now
-                // Binary frames are only valid after authentication (file data).
+                // Binary frames are only valid after authentication (clipboard images, mirroring, file data).
                 guard let channel = session.channel else { throw ConnectionError.notAuthenticated }
                 let frame = try BinaryFrame.open(data, with: channel)
-                if !mirror.handleFrame(header: frame.header, payload: frame.payload) {
+                if !clipboard.handleBinary(header: frame.header, payload: frame.payload),
+                   !mirror.handleFrame(header: frame.header, payload: frame.payload) {
                     files.handleBinary(header: frame.header, payload: frame.payload)
                 }
                 continue
@@ -584,7 +585,7 @@ extension HelloPayload {
             model: hardwareModel() ?? "Mac",
             platform: "macos",
             appVersion: Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "dev",
-            capabilities: [],
+            capabilities: [ClipboardImage.capability],
             nonce: ""
         )
     }()

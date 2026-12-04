@@ -13,7 +13,7 @@ struct ClipboardView: View {
                 VStack(alignment: .leading, spacing: 6) {
                     Text("Clipboard")
                         .font(.largeTitle.bold())
-                    Text("Copy on one device, paste on the other. Text only.")
+                    Text("Copy on one device, paste on the other. Text and images.")
                         .foregroundStyle(.secondary)
                 }
 
@@ -106,9 +106,35 @@ private struct ClipboardRow: View {
                 .frame(width: 20)
                 .padding(.top, 2)
             VStack(alignment: .leading, spacing: 3) {
-                Text(entry.text)
-                    .lineLimit(3)
-                    .textSelection(.enabled)
+                if entry.isImage {
+                    HStack(alignment: .center, spacing: 10) {
+                        if let thumbnail = entry.thumbnail {
+                            Image(nsImage: thumbnail)
+                                .resizable()
+                                .aspectRatio(contentMode: .fit)
+                                .frame(maxWidth: 64, maxHeight: 48, alignment: .leading)
+                                .clipShape(RoundedRectangle(cornerRadius: 4))
+                                .overlay(RoundedRectangle(cornerRadius: 4).strokeBorder(.quaternary))
+                        } else {
+                            Image(systemName: "photo")
+                                .font(.title2)
+                                .foregroundStyle(.secondary)
+                                .frame(width: 48, height: 36)
+                        }
+                        VStack(alignment: .leading, spacing: 1) {
+                            Text(entry.direction == .toPhone ? "Image to phone" : "Image from phone")
+                            if let size = entry.imageSize {
+                                Text("\(Int(size.width)) × \(Int(size.height))")
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                            }
+                        }
+                    }
+                } else {
+                    Text(entry.text)
+                        .lineLimit(3)
+                        .textSelection(.enabled)
+                }
                 HStack(spacing: 6) {
                     Text(entry.direction == .toPhone ? "To phone" : "From phone")
                     Text("·")
@@ -121,7 +147,7 @@ private struct ClipboardRow: View {
             Spacer()
             Button(action: copy) { Image(systemName: "doc.on.doc") }
                 .buttonStyle(.borderless)
-                .opacity(hovering ? 1 : 0)
+                .opacity(hovering && (!entry.isImage || entry.png != nil) ? 1 : 0)
                 .help("Copy again")
         }
         .padding(.horizontal, 12)
