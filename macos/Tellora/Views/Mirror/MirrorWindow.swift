@@ -331,9 +331,40 @@ final class MirrorInputView: NSView {
     override var acceptsFirstResponder: Bool { true }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
 
+    /// Keep the video exactly the view's size. Relying on the layer's
+    /// autoresizing left it at a stale, bigger size after zoom / full screen,
+    /// which cut off the bottom of the picture (the DeX taskbar).
+    override func layout() {
+        super.layout()
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        videoLayer.frame = bounds
+        CATransaction.commit()
+        // Zoom and full screen change the size without a live resize: tell the
+        // desktop once the size settles.
+        if desktop, !inLiveResize, bounds.size != lastReportedSize {
+            resizeDebounce?.invalidate()
+            resizeDebounce = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: false) { [weak self] _ in
+                MainActor.assumeIsolated {
+                    guard let self, self.desktop, !self.inLiveResize else { return }
+                    self.reportSize()
+                }
+            }
+        }
+    }
+
     override func viewDidEndLiveResize() {
         super.viewDidEndLiveResize()
-        if desktop { onResizeEnd?(bounds.size) }
+        if desktop { reportSize() }
+    }
+
+    private var lastReportedSize = CGSize.zero
+    private var resizeDebounce: Timer?
+
+    private func reportSize() {
+        guard bounds.width > 0, bounds.height > 0, bounds.size != lastReportedSize else { return }
+        lastReportedSize = bounds.size
+        onResizeEnd?(bounds.size)
     }
 
     private func position(_ event: NSEvent, clamp: Bool) -> CGPoint? {
