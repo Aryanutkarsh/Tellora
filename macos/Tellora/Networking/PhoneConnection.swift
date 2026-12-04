@@ -101,6 +101,16 @@ nonisolated final class PhoneConnection: Sendable {
     func close() {
         connection.cancel()
     }
+
+    /// Says goodbye with a WebSocket close frame ("going away"), then closes.
+    /// The phone reconnects at once instead of waiting for its silence timeout.
+    func closeGoingAway() {
+        let metadata = NWProtocolWebSocket.Metadata(opcode: .close)
+        metadata.closeCode = .protocolCode(.goingAway)
+        let context = NWConnection.ContentContext(identifier: "close", metadata: [metadata])
+        connection.send(content: nil, contentContext: context, isComplete: true,
+                        completion: .contentProcessed { [connection] _ in connection.cancel() })
+    }
 }
 
 nonisolated enum PhoneConnectionError: LocalizedError {

@@ -22,6 +22,8 @@ struct TelloraApp: App {
         }
         .defaultSize(width: 400, height: 860)
         .windowResizability(.contentMinSize)
+        // A narrow, phone-shaped window: a compact toolbar keeps its buttons in view.
+        .windowToolbarStyle(.unifiedCompact)
         // Never opened by a file-open event: SwiftUI would otherwise pick this
         // scene for Open With → Tellora, and the window starts mirroring on appear.
         .handlesExternalEvents(matching: [])

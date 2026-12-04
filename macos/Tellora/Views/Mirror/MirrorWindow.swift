@@ -44,26 +44,37 @@ struct MirrorWindow: View {
 
     // MARK: Toolbar
 
+    /// Fits a phone-shaped window: Back, Home and Recents stay visible; Volume
+    /// and Power sit in a menu; the display switch is one labelled button, so
+    /// nothing gets squeezed into the overflow menu without a name.
     @ToolbarContentBuilder
     private var toolbar: some ToolbarContent {
-        if remote.helperReady && remote.desktopSupported {
-            ToolbarItem(placement: .principal) {
-                Picker("Display", selection: Binding(get: { mirror.mode }, set: switchMode)) {
-                    Text("Phone").tag(MirrorService.Mode.phone)
-                    Text("Desktop").tag(MirrorService.Mode.desktop)
-                }
-                .pickerStyle(.segmented)
-                .help("Show the phone's screen, or a separate desktop display")
-            }
-        }
         if mirror.remoteControl && mirror.state == .active {
             ToolbarItemGroup(placement: .primaryAction) {
                 keyButton("Back", "chevron.backward", AndroidKey.back)
                 keyButton("Home", "circle", AndroidKey.home)
                 keyButton("Recent Apps", "square.on.square", AndroidKey.appSwitch)
-                keyButton("Volume Down", "speaker.minus", AndroidKey.volumeDown)
-                keyButton("Volume Up", "speaker.plus", AndroidKey.volumeUp)
-                keyButton("Power", "power", AndroidKey.power)
+                Menu {
+                    keyButton("Volume Up", "speaker.plus", AndroidKey.volumeUp)
+                    keyButton("Volume Down", "speaker.minus", AndroidKey.volumeDown)
+                    Divider()
+                    keyButton("Power", "power", AndroidKey.power)
+                } label: {
+                    Label("More", systemImage: "ellipsis.circle")
+                }
+                .help("Volume and Power")
+            }
+        }
+        if remote.helperReady && remote.desktopSupported && mirror.state == .active {
+            ToolbarItem(placement: .primaryAction) {
+                let toDesktop = mirror.mode == .phone
+                Button {
+                    switchMode(toDesktop ? .desktop : .phone)
+                } label: {
+                    Label(toDesktop ? "Switch to Desktop" : "Switch to Phone",
+                          systemImage: toDesktop ? "desktopcomputer" : "iphone")
+                }
+                .help(toDesktop ? "Open a separate desktop (DeX) on the Mac" : "Show the phone's own screen")
             }
         }
     }

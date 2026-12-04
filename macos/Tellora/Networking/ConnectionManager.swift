@@ -114,6 +114,11 @@ final class ConnectionManager {
         startListener()
     }
 
+    /// Tellora is quitting: tell the phone, so it reconnects to the next copy right away.
+    func prepareForQuit() {
+        for session in sessions.values { session.connection.closeGoingAway() }
+    }
+
     func stop() {
         isRunning = false
         listenerRetryTask?.cancel()

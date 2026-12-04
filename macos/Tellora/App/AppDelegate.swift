@@ -16,6 +16,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         NSUpdateDynamicServices()
     }
 
+    func applicationWillTerminate(_ notification: Notification) {
+        ConnectionManager.shared.prepareForQuit()
+        // Give the close frames a moment to leave before the process exits.
+        RunLoop.current.run(until: Date().addingTimeInterval(0.3))
+    }
+
     /// Open With → Tellora, and drops on the Dock icon; also `tellora-mac://` debug commands.
     func application(_ application: NSApplication, open urls: [URL]) {
         let files = urls.filter(\.isFileURL)
