@@ -207,3 +207,51 @@ connection is dead. With the faster liveness check, all three runs ended the old
 transfers and resumes them like a disconnect, but this was checked by reading the code only.
 
 Cleanup: every `tt-*` file was deleted from the phone (MediaStore and `rm`) and the Mac scratch directory was removed. The phone's Wi-Fi is on.
+
+## Fixes (2.0.4)
+
+Phone app 2.0.4 (versionCode 15, release-signed, `adb install -r`, pairing kept) and Mac app 2.0.4 in
+`/Applications`, retested 2026-12-04 on the same S24. The Windows app was not changed.
+
+**Bug 4 (another computer answers first): fixed in code; the other computer was not on the network today.**
+- Identity first: the server sends its `hello` as soon as the connection opens (Mac `runSession`, and the
+  frozen Windows app's `runSession` too), so the phone now reads it, checks the computer id, and only then
+  sends its own `hello` and `auth`. On a wrong id it logs `Rejected <host>: a different computer answered
+  (id …); closed without sending this phone's hello` and closes.
+- That host is skipped for 10 minutes (`Skipping <host> for 10 min…`, then `Skipped <host>: a different
+  computer answered there recently` in later scans), and the phone searches again at once. A wrong computer
+  isn't counted as a failure, so there is no backoff and no `Retrying in 15s` for it.
+- 10.104.219.115 didn't answer today (port 8765 timed out from both the Mac and the phone, and ping got no
+  reply), so this path was checked with unit tests (`WrongHostsTest`) and by reading the code only.
+- 5 Wi-Fi off (5 s) / on cycles: reconnected **8.6, 8.8, 8.0, 8.4, 9.3 s** after Wi-Fi on (all under 10 s),
+  0 `Retrying in 15s`. The handshake in the new order worked with the Mac on every connection.
+
+**Bug 5 (clipboard limit): fixed.** Both sides count 200,000 UTF-16 code units.
+- 100,000 emoji (200,000 units): Mac `Sent clipboard to phone (100000 chars, 200000 UTF-16 units)`, phone
+  `Clipboard set from Mac (200000 chars)` 0.7 s after `pbcopy`, Mac `Phone set its clipboard`.
+- 100,001 emoji (200,002 units): the Mac refused it before sending (`Clipboard text too long to sync (200002
+  UTF-16 units, limit 200000)`); nothing reached the phone. If over-long text does reach the phone, it now
+  logs it and answers `clipboard_ack` `ok:false` with the reason; the Mac logs `Phone refused the clipboard: …`
+  and marks the history item failed (unit test `ClipboardLimitTest`; not triggerable from the fixed Mac).
+
+**Bug 6 (wording): fixed.** "Computer not found. Open Tellora on your computer and connect it to the same
+Wi-Fi or to this phone's hotspot." No other hotspot-only text was found in the phone app's visible strings.
+
+**Bug 7 (partial files): fixed.** A partial is deleted when its transfer is cancelled (either side), fails to
+save, or fails its checksum; a `file_cancel` for a transfer the phone no longer remembers also deletes it.
+On service start, partials untouched for over 24 h are deleted: `Partial files: purged 0 older than 24 h
+(0 bytes), 3 recent kept` (the 3 kept are from this morning's tests and will go after 24 h). Unit tests:
+`PartialFilesTest`. The cancel path was not run on the device (cancelling needs the Mac UI).
+
+**Regression:**
+- 300 KB file Mac → phone (Services path): saved, SHA-256 matches.
+- 100 MiB file Mac → phone with Wi-Fi off for 6 s about 2.7 s in: the partial was kept and the send resumed
+  (`Receiving tt-fix47-big.bin from 11796480`), saved, SHA-256 matches. The connection survived the toggle;
+  that reconnect took 27 s, because the quick check and the nearby scan ran while Wi-Fi was still settling
+  and the wider /21 scan (1,792 addresses, about 20 s) had to finish first. That's the existing scan timing,
+  not the wrong-computer path.
+- Clipboard Mac → phone synced (above).
+- Android lint: 0 errors (46 warnings, as before). JVM unit tests: 13 passed, 0 failed.
+
+Cleanup: both `tt-fix47-*` files deleted from the phone (MediaStore and `rm`); the Mac scratch files were
+deleted; the Mac clipboard was restored to its original (empty) state. The phone's Wi-Fi is on.
