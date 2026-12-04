@@ -193,7 +193,7 @@ Phone (client)                         Mac (server)
 | `model` | string | Hardware model. |
 | `platform` | string | `"android"` or `"macos"`. |
 | `appVersion` | string | Tellora app version. |
-| `capabilities` | string[] | Features this side supports. Empty in v1; later e.g. `"notifications"`, `"clipboard"`. |
+| `capabilities` | string[] | Optional features this side supports. Unknown values are ignored. Defined so far: `"clipboard_image"` (see [Clipboard images](#clipboard-images)). The Mac (2.0.5+) and the phone (2.0.6+) send it; the Windows app sends `[]`. |
 
 ### `auth` — phone → Mac, unencrypted
 
@@ -362,7 +362,8 @@ silenced (system-only permission), and emergency calls can't be ended.
 
 ## Clipboard (sealed)
 
-Plain text only, up to **200,000 UTF-16 code units** (an emoji outside the
+Text, and images between sides that both advertise `clipboard_image` (see
+[Clipboard images](#clipboard-images)). Text is up to **200,000 UTF-16 code units** (an emoji outside the
 BMP counts as 2; Swift `text.utf16.count`, Kotlin `String.length`). The
 sender doesn't send longer text; a receiver that gets it anyway answers
 `clipboard_ack` with `ok: false` and a message saying it's too long.
@@ -397,6 +398,49 @@ sender doesn't send longer text; a receiver that gets it anyway answers
 - **No echo.** Each side remembers the last text that crossed and doesn't
   send it back. The Mac also ignores the pasteboard change made by its own write.
 
+### Clipboard images
+
+Images are sent only to a side whose `hello.capabilities` contains
+`"clipboard_image"`; a side that didn't advertise it (the Windows app, older
+apps) never receives one. They travel in a sealed
+[binary frame](#binary-frames-file-data) with the header
+
+```json
+{"type": "clipboard_image", "mime": "image/png", "width": 1920, "height": 1080}
+```
+
+and the PNG bytes as the payload. Always PNG; `width` and `height` are its
+pixel size.
+
+- **Limit: 12 MiB** (12,582,912 bytes) of PNG, which keeps the frame under
+  the 16 MiB WebSocket limit. A sender whose PNG is larger downscales it (by
+  about √(limit / size), keeping the aspect ratio) and re-encodes, up to 6
+  times; if it still doesn't fit it skips the image and logs it. A receiver
+  refuses a larger payload, or one that isn't a PNG, with `ok: false`.
+- **Ack.** The receiver answers with `clipboard_ack`, `re` null:
+  `{"kind": "image", "ok": bool, "message": "error or null"}`. Text acks have
+  no `kind`.
+- **Mac → phone.** When `changeCount` changes and the pasteboard holds an
+  image (`public.png`, `public.tiff`, or anything `NSImage` can read) but no
+  text, the Mac sends it as PNG. Text wins when both are present. Concealed /
+  transient / auto-generated items are skipped and the auto-send setting
+  applies, as for text. The phone saves the PNG as
+  `cache/clipboard/clip-<n>.png` (keeping the last 3), shares it through its
+  FileProvider (`<package>.clipboard`) and sets
+  `ClipData.newUri(…, "Image", uri)`.
+- **Phone → Mac.** In the same flows as text (the invisible reader activity,
+  the app gaining focus, "Send clipboard"), if the first clip item is a
+  `content:` URI with an `image/*` type, the phone reads it through
+  `ContentResolver`, decodes it (applying EXIF rotation) and re-encodes it as
+  PNG; a PNG that already fits is sent unchanged. The Mac writes it to the
+  pasteboard as PNG and TIFF.
+- **No echo.** Each side remembers the SHA-256 of the last image that crossed
+  in either direction (the phone also remembers the hash of the source bytes
+  it re-encoded) and doesn't send it back automatically. Its own clipboard
+  writes are ignored as for text: the Mac records the new `changeCount`, the
+  phone ignores clipboard events for 2 s and never resends a URI from its
+  own FileProvider. Text crossing clears the remembered image and vice versa.
+
 ## File transfer (sealed)
 
 Either side can send. One outgoing transfer at a time per side; files are
@@ -404,7 +448,8 @@ streamed, never loaded whole.
 
 ### Binary frames (file data)
 
-File data travels in **binary WebSocket frames**, encrypted with the same
+File data (and [clipboard images](#clipboard-images) and
+[mirrored video](#screen-mirroring-sealed-view-only)) travels in **binary WebSocket frames**, encrypted with the same
 keys, and sharing the **same per-direction sequence counter** as text
 `sealed` messages:
 
@@ -415,7 +460,10 @@ plaintext = header length (4 bytes, big-endian) ‖ header JSON ‖ payload byte
 header    = {"type": "file_chunk", "transferId": "…", "offset": 0}
 ```
 
-Binary frames before authentication close the connection.
+Binary frames before authentication close the connection. The header's
+`type` says what the frame is (`file_chunk`, `clipboard_image`,
+`mirror_frame`); a receiver ignores a binary frame whose header it doesn't
+recognise (the frame still uses up its `seq`).
 
 ### Messages
 
