@@ -6,7 +6,7 @@ import android.os.Bundle
 import android.widget.Toast
 
 /**
- * Invisible activity that sends text to the Mac and closes. Handles:
+ * Invisible activity that sends text (or a clipboard image) to the Mac and closes. Handles:
  * - "Send to computer" in the text-selection menu (ACTION_PROCESS_TEXT)
  * - Share → Tellora (ACTION_SEND, text/plain)
  * - "Send clipboard" in Tellora's notification ([ACTION_SEND_CLIPBOARD]):
@@ -39,14 +39,15 @@ class ClipboardSendActivity : Activity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus || !readsClipboard || isFinishing) return
-        val text = ClipboardSync.readClipboard(this)
+        val app = applicationContext
         if (intent?.action == ACTION_SEND_CLIPBOARD_AUTO) {
-            if (text != null) ClipboardSync.send(text, onlyIfNew = true)
-            finish()
-            overridePendingTransition(0, 0)
+            ClipboardSync.sendClipboard(this, onlyIfNew = true)
         } else {
-            finishWith(if (text != null) ClipboardSync.send(text) else "The clipboard is empty.")
+            // Images are encoded after this window closes; the toast comes when done.
+            ClipboardSync.sendClipboard(this) { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
         }
+        finish()
+        overridePendingTransition(0, 0)
     }
 
     private fun finishWith(message: String) {

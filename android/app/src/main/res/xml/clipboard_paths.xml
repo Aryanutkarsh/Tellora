@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Shared by the clipboard FileProvider: images from the computer (cache/clipboard/clip-<n>.png). -->
+<paths>
+    <cache-path name="clipboard" path="clipboard/" />
+</paths>

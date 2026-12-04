@@ -18,6 +18,7 @@ import android.util.Base64
 import android.util.Log
 import androidx.core.content.ContextCompat
 import com.tellora.android.calls.CallMonitor
+import com.tellora.android.clipboard.ClipboardImageRules
 import com.tellora.android.clipboard.ClipboardSync
 import com.tellora.android.files.FileTransfers
 import com.tellora.android.findphone.FindPhone
@@ -130,6 +131,12 @@ object BridgeClient {
     @Volatile private var activeChannel: SecureChannel? = null
 
     class NotConnectedException : Exception("Your computer isn't connected.")
+
+    /** The connected computer's `hello.capabilities` (empty for computers that list none, e.g. Windows). */
+    @Volatile private var peerCapabilities: Set<String> = emptySet()
+
+    /** Whether the connected computer advertised [capability] in its `hello`. */
+    fun peerSupports(capability: String): Boolean = capability in peerCapabilities
 
     /** Sends a sealed JSON message now, waiting until it's written. */
     suspend fun sendJson(type: String, payload: JSONObject) {
@@ -519,6 +526,7 @@ object BridgeClient {
         var channel: SecureChannel? = null
         var connected = false
 
+        peerCapabilities = emptySet()
         _state.value = State.Connecting(host, pairingMode)
         Log.i(TAG, "Connecting to ws://$host:${NetworkConfig.PORT}${NetworkConfig.SERVER_PATH} (${if (pairingMode) "pairing" else "reconnect"})")
 
@@ -548,7 +556,15 @@ object BridgeClient {
                     // File data; only valid after authentication.
                     val ch = channel ?: throw SecureChannel.ChannelException("Binary frame before authentication")
                     val (header, payload) = BinaryFrame.open(frame.data, ch)
-                    FileTransfers.handleBinary(JSONObject(String(header, Charsets.UTF_8)), payload)
+                    val headerJson = JSONObject(String(header, Charsets.UTF_8))
+                    if (headerJson.optString("type") == ClipboardImageRules.FRAME_TYPE) {
+                        val error = ClipboardSync.applyImageFromMac(context, headerJson, payload)
+                        sendSealed(ch, Protocol.Type.CLIPBOARD_ACK, JSONObject()
+                            .put("kind", "image").put("ok", error == null)
+                            .put("message", error ?: JSONObject.NULL))
+                    } else {
+                        FileTransfers.handleBinary(headerJson, payload)
+                    }
                     continue
                 }
                 if (frame !is Frame.Text) continue
@@ -588,12 +604,14 @@ object BridgeClient {
                         macNonce = nonceBytes
                         macName = message.payload.optString("deviceName", "Computer")
                         macModel = message.payload.optString("model", "")
+                        peerCapabilities = ClipboardImageRules.capabilities(message.payload)
                         send(Protocol.encode(Protocol.Type.HELLO, Protocol.helloPayload(
                             deviceId = phoneId,
                             deviceName = deviceName(context),
                             model = "${Build.MANUFACTURER} ${Build.MODEL}",
                             appVersion = appVersion(context),
                             nonce = Base64.encodeToString(phoneNonce, Base64.NO_WRAP),
+                            capabilities = listOf(ClipboardImageRules.CAPABILITY),
                         )))
                         val proof = SecureChannel.proof(key, "nb-auth-phone", nonceBytes, phoneNonce, phoneId)
                         send(Protocol.encode(Protocol.Type.AUTH, Protocol.authPayload(
@@ -742,7 +760,12 @@ object BridgeClient {
                     .put("ok", error == null).put("message", error ?: JSONObject.NULL), re = message.id)
             }
 
-            Protocol.Type.CLIPBOARD_ACK -> Unit
+            Protocol.Type.CLIPBOARD_ACK -> {
+                if (message.payload.optString("kind") == "image") {
+                    if (message.payload.optBoolean("ok")) Log.i(TAG, "Mac set its clipboard to the image")
+                    else Log.w(TAG, "Mac refused the clipboard image: ${message.payload.optString("message")}")
+                }
+            }
 
             in FileTransfers.MESSAGE_TYPES -> FileTransfers.handleJson(message.type, message.payload)
 

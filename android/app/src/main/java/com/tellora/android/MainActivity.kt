@@ -98,9 +98,10 @@ class MainActivity : ComponentActivity() {
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
         if (!hasFocus) return
-        val text = ClipboardSync.readClipboard(this) ?: return
-        val result = ClipboardSync.send(text, onlyIfNew = true)
-        if (result == "Sent to computer") Toast.makeText(this, "Clipboard sent to computer", Toast.LENGTH_SHORT).show()
+        val app = applicationContext
+        ClipboardSync.sendClipboard(this, onlyIfNew = true) { result ->
+            if (result == ClipboardSync.SENT) Toast.makeText(app, "Clipboard sent to computer", Toast.LENGTH_SHORT).show()
+        }
     }
 
     private fun startBridge() {
@@ -233,8 +234,8 @@ private fun QuickActions() {
         }
         FilledTonalButton(
             onClick = {
-                val text = ClipboardSync.readClipboard(context)
-                Toast.makeText(context, if (text != null) ClipboardSync.send(text) else "The clipboard is empty.", Toast.LENGTH_SHORT).show()
+                val app = context.applicationContext
+                ClipboardSync.sendClipboard(context) { Toast.makeText(app, it, Toast.LENGTH_SHORT).show() }
             },
             modifier = Modifier.weight(1f).height(52.dp)
         ) {

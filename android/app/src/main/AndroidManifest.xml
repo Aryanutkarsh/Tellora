@@ -73,6 +73,17 @@
             </intent-filter>
         </service>
 
+        <!-- Images from the computer, put on the clipboard as content URIs -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.clipboard"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/clipboard_paths" />
+        </provider>
+
         <!-- Sends text to the Mac: text-selection menu, Share, notification button -->
         <activity
             android:name=".clipboard.ClipboardSendActivity"
