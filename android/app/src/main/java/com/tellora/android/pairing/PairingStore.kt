@@ -6,6 +6,7 @@ import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import androidx.core.content.edit
 import com.tellora.android.networking.HostMemory
 import com.tellora.android.networking.Subnet
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -149,7 +150,7 @@ object PairingStore {
         if (prefs.contains(KEY_MAC_HOSTS)) return null
         val legacy = prefs.getString(KEY_MAC_HOST, null)
         val migrated = HostMemory.migrate(legacy, current) ?: return null
-        prefs.edit().putString(KEY_MAC_HOSTS, migrated.encode()).apply()
+        prefs.edit { putString(KEY_MAC_HOSTS, migrated.encode()) }
         return migrated.entries.firstOrNull()?.let { "${it.second} for ${it.first}" }
     }
 

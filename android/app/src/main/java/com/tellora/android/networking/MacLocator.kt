@@ -3,11 +3,14 @@ package com.tellora.android.networking
 import android.os.SystemClock
 import android.util.Log
 import com.tellora.android.pairing.PairingStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
@@ -54,28 +57,70 @@ object MacLocator {
      * First the computer's remembered address on each network the phone is
      * on now (hotspot first), then [lastKnownHost], each with a short
      * timeout; then the nearby addresses; then the rest of larger networks.
-     * If the quick part finds nothing and [justChanged] says a network only
-     * just came up (Wi-Fi may still be settling), it waits a moment and runs
-     * the quick part once more before the slow wide scan. [useMemory] is
-     * false when looking for a computer from a new QR code, whose addresses
-     * aren't the remembered ones.
+     * If the quick part finds nothing and [events] say a network only just
+     * came up (Wi-Fi may still be settling), it waits a moment and runs the
+     * quick part once more before the slow wide scan. The wide scan stops
+     * early if a network becomes ready meanwhile; the caller then looks
+     * again at once. [useMemory] is false when looking for a computer from a
+     * new QR code, whose addresses aren't the remembered ones.
      */
     suspend fun find(
         lastKnownHost: String?,
         expectedId: String?,
         useMemory: Boolean = true,
-        justChanged: () -> Boolean = { false },
+        events: NetworkEvents = NetworkEvents.NONE,
     ): String? = withContext(Dispatchers.IO) {
         quickPass(lastKnownHost, expectedId, useMemory)?.let { return@withContext it }
-        if (justChanged()) {
+        if (events.justChanged()) {
             Log.i(TAG, "Second pass: nothing found right after a network change; " +
                 "trying the remembered hosts and nearby addresses again in ${NetworkReadiness.SECOND_PASS_DELAY_MS / 1000}s")
-            delay(NetworkReadiness.SECOND_PASS_DELAY_MS)
+            // Cut the pause short if a network becomes ready meanwhile.
+            val readyBefore = events.lastReadyAt()
+            val until = SystemClock.elapsedRealtime() + NetworkReadiness.SECOND_PASS_DELAY_MS
+            while (SystemClock.elapsedRealtime() < until && events.lastReadyAt() == readyBefore) delay(100)
             quickPass(lastKnownHost, expectedId, useMemory)?.let { return@withContext it }
         }
         val subnets = localSubnets()
         val skip = rememberedCandidates(subnets, lastKnownHost, useMemory).map { it.host }.toSet()
-        scan(usable(widerHosts(subnets), skip, expectedId), parallel = 64, timeoutMs = 700)
+        val wider = usable(widerHosts(subnets), skip, expectedId)
+        if (wider.isEmpty()) return@withContext null
+        val startedAt = SystemClock.elapsedRealtime()
+        coroutineScope {
+            val scanning = async { scan(wider, parallel = 64, timeoutMs = 700) }
+            val watcher = launch {
+                while (true) {
+                    delay(250)
+                    if (events.lastReadyAt() > startedAt) {
+                        Log.i(TAG, "A network became ready during the wide scan; stopping it to look again")
+                        scanning.cancel()
+                        break
+                    }
+                }
+            }
+            val found = try {
+                scanning.await()
+            } catch (e: CancellationException) {
+                if (!isActive) throw e
+                null
+            }
+            watcher.cancel()
+            found
+        }
+    }
+
+    /** What the locator needs to know about the phone's network changes. */
+    interface NetworkEvents {
+        /** True right after a network came up. */
+        fun justChanged(): Boolean
+        /** When a network last became ready (elapsedRealtime), 0 if never. */
+        fun lastReadyAt(): Long
+
+        companion object {
+            val NONE = object : NetworkEvents {
+                override fun justChanged() = false
+                override fun lastReadyAt() = 0L
+            }
+        }
     }
 
     /** The remembered hosts, then the nearby scan. */

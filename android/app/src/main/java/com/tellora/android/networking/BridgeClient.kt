@@ -236,6 +236,11 @@ object BridgeClient {
                 }
             }
 
+            override fun onCapabilitiesChanged(network: Network, networkCapabilities: NetworkCapabilities) {
+                // e.g. Wi-Fi validated and became the default network.
+                readinessPoke.trySend(Unit)
+            }
+
             override fun onLost(network: Network) {
                 known.remove(network)
                 networkDown("network lost")
@@ -282,8 +287,10 @@ object BridgeClient {
     private const val WIFI_AP_STATE_DISABLED = 11
     private const val WIFI_AP_STATE_ENABLED = 13
 
-    /** When a local network last came up (elapsedRealtime), for the locator's second pass. */
+    /** When a local network last became ready (elapsedRealtime); 0 if never. */
     @Volatile private var lastNetworkUpAt = 0L
+    /** When a network last started coming up (elapsedRealtime); 0 if never. */
+    @Volatile private var lastNetworkEventAt = 0L
     /** Re-check readiness now (link properties changed) instead of at the next poll. */
     private val readinessPoke = Channel<Unit>(Channel.CONFLATED)
 
@@ -298,16 +305,22 @@ object BridgeClient {
     }
 
     /**
-     * Null while [network] is a local network still waiting for its IPv4
-     * address; otherwise what to log (empty for networks that don't matter
-     * here, like mobile data, or one that's gone).
+     * Null while [network] is a local network that can't carry the
+     * connection yet; otherwise what to log (empty for networks that don't
+     * matter here, like mobile data, or one that's gone).
+     *
+     * Ready means it has a local IPv4 address *and* is the default network:
+     * the phone's sockets aren't bound to a network, so until Wi-Fi has
+     * been validated and replaced mobile data as the default, connections
+     * to addresses on it fail even though it has an address.
      */
     private fun networkReady(cm: ConnectivityManager, network: Network): String? {
         val lp = cm.getLinkProperties(network) ?: return ""
         val name = lp.interfaceName ?: return ""
         if (!MacLocator.isLocalInterface(name)) return ""
         val addresses = usableIpv4(lp)
-        return if (addresses.isEmpty()) null else "$name ${addresses.joinToString()}"
+        if (addresses.isEmpty() || cm.activeNetwork != network) return null
+        return "$name ${addresses.joinToString()}"
     }
 
     /** Like [networkReady], for the hotspot: its swlan/ap interface has an IPv4 address. */
@@ -331,6 +344,7 @@ object BridgeClient {
      */
     private fun networkUp(why: String, ready: () -> String?) {
         val s = scope ?: return
+        lastNetworkEventAt = SystemClock.elapsedRealtime()
         s.launch {
             val start = SystemClock.elapsedRealtime()
             var detail: String?
@@ -364,9 +378,15 @@ object BridgeClient {
 
     private const val READINESS_POLL_MS = 200L
 
-    /** True if a local network came up recently, so the locator should try its quick pass twice. */
+    /** True if a network came up recently, so the locator should try its quick pass twice. */
     private fun networkJustChanged(): Boolean =
-        NetworkReadiness.shouldRetryQuickPass(SystemClock.elapsedRealtime(), lastNetworkUpAt)
+        NetworkReadiness.shouldRetryQuickPass(SystemClock.elapsedRealtime(), maxOf(lastNetworkUpAt, lastNetworkEventAt))
+
+    /** What the locator needs to know about network changes. */
+    private val networkEvents = object : MacLocator.NetworkEvents {
+        override fun justChanged() = networkJustChanged()
+        override fun lastReadyAt() = lastNetworkUpAt
+    }
 
     /** True while an authenticated connection is up. */
     val isConnected: Boolean get() = _state.value is State.Connected
@@ -418,9 +438,9 @@ object BridgeClient {
             val expectedId = offer?.macId ?: paired?.macId
             val host = if (offer != null) {
                 if (MacLocator.isReachable(offer.host, expectedId)) offer.host
-                else MacLocator.find(null, expectedId, useMemory = false, justChanged = ::networkJustChanged)
+                else MacLocator.find(null, expectedId, useMemory = false, events = networkEvents)
             } else {
-                MacLocator.find(paired?.lastHost, expectedId, justChanged = ::networkJustChanged)
+                MacLocator.find(paired?.lastHost, expectedId, events = networkEvents)
             }
 
             val reason = if (host == null) {
