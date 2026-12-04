@@ -6,6 +6,8 @@ import android.net.Uri
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
+import com.tellora.android.networking.HostMemory
+import com.tellora.android.networking.Subnet
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -65,6 +67,8 @@ object PairingStore {
     private const val KEY_MAC_ID = "macId"
     private const val KEY_MAC_NAME = "macName"
     private const val KEY_MAC_HOST = "macHost"
+    /** network key → the computer's last address there ([HostMemory.encode]). */
+    private const val KEY_MAC_HOSTS = "macHostsByNetwork"
     private const val KEY_SECRET = "pairingKey"
     private const val KEYSTORE_ALIAS = "tellora_pairing_wrap"
 
@@ -108,19 +112,50 @@ object PairingStore {
             .putString(KEY_MAC_ID, offer.macId)
             .putString(KEY_MAC_NAME, macName)
             .putString(KEY_MAC_HOST, offer.host)
+            .putString(KEY_MAC_HOSTS, "")   // a new computer: forget the old one's addresses
             .putString(KEY_SECRET, Base64.encodeToString(wrap(offer.secret), Base64.NO_WRAP))
             .apply()
         _pending.value = null
         _paired.value = readPaired()
     }
 
-    fun updateMac(name: String, host: String) {
-        prefs.edit().putString(KEY_MAC_NAME, name).putString(KEY_MAC_HOST, host).apply()
+    /**
+     * Connected to the computer at [host]; [networkKey] ([Subnet.key]) is the
+     * network the connection used, if known.
+     */
+    @Synchronized
+    fun updateMac(name: String, host: String, networkKey: String?) {
+        val edit = prefs.edit().putString(KEY_MAC_NAME, name).putString(KEY_MAC_HOST, host)
+        if (networkKey != null) {
+            val memory = hostMemory()
+            memory.remember(networkKey, host)
+            edit.putString(KEY_MAC_HOSTS, memory.encode())
+        }
+        edit.apply()
         _paired.value = readPaired()
     }
 
+    /** The computer's last address on each network (empty if none yet). */
+    @Synchronized
+    fun hostMemory(): HostMemory = HostMemory.decode(prefs.getString(KEY_MAC_HOSTS, null))
+
+    /**
+     * Upgrading from 2.0.4 or earlier, which kept one last host: files it
+     * under the current network that contains it ([HostMemory.migrate]).
+     * Does nothing once the per-network memory exists.
+     */
+    @Synchronized
+    fun migrateLegacyHost(current: List<Subnet>): String? {
+        if (prefs.contains(KEY_MAC_HOSTS)) return null
+        val legacy = prefs.getString(KEY_MAC_HOST, null)
+        val migrated = HostMemory.migrate(legacy, current) ?: return null
+        prefs.edit().putString(KEY_MAC_HOSTS, migrated.encode()).apply()
+        return migrated.entries.firstOrNull()?.let { "${it.second} for ${it.first}" }
+    }
+
     fun forget() {
-        prefs.edit().remove(KEY_MAC_ID).remove(KEY_MAC_NAME).remove(KEY_MAC_HOST).remove(KEY_SECRET).apply()
+        prefs.edit().remove(KEY_MAC_ID).remove(KEY_MAC_NAME).remove(KEY_MAC_HOST).remove(KEY_MAC_HOSTS)
+            .remove(KEY_SECRET).apply()
         _paired.value = null
     }
 

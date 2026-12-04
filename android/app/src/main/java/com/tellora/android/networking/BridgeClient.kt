@@ -7,6 +7,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.net.ConnectivityManager
+import android.net.LinkProperties
 import android.net.Network
 import android.net.NetworkCapabilities
 import android.net.NetworkRequest
@@ -53,6 +54,7 @@ import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONException
 import org.json.JSONObject
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.min
 
 /**
@@ -204,12 +206,40 @@ object BridgeClient {
      * Wi-Fi or the hotspot turning on or off can strand the connection on a
      * path that no longer works, or make the Mac reachable again: check the
      * live connection, or retry now instead of waiting out the backoff.
+     *
+     * A network that goes away is acted on at once. A network that comes up
+     * is acted on when it is really usable: when it has a local IPv4 address
+     * (Wi-Fi: its LinkProperties; hotspot: the swlan/ap interface), or after
+     * [NetworkReadiness.MAX_WAIT_MS] at the latest.
      */
     private fun watchNetworks(context: Context) {
         if (networkCallback != null) return
+        val cm = context.getSystemService(ConnectivityManager::class.java)
         val callback = object : ConnectivityManager.NetworkCallback() {
-            override fun onAvailable(network: Network) = networkChanged("network available")
-            override fun onLost(network: Network) = networkChanged("network lost")
+            /** Each network's usable IPv4 addresses, to react only when they change. */
+            private val known = ConcurrentHashMap<Network, Set<String>>()
+
+            override fun onAvailable(network: Network) {
+                known[network] = usableIpv4(cm.getLinkProperties(network))
+                networkUp("network available") { networkReady(cm, network) }
+            }
+
+            override fun onLinkPropertiesChanged(network: Network, linkProperties: LinkProperties) {
+                val now = usableIpv4(linkProperties)
+                val before = known.put(network, now)
+                if (!before.isNullOrEmpty() && before != now && now.isNotEmpty()) {
+                    // An established network got a new address (e.g. a new DHCP lease).
+                    networkUp("addresses changed on ${linkProperties.interfaceName}") { networkReady(cm, network) }
+                } else {
+                    // Maybe the address a waiting networkUp is looking for.
+                    readinessPoke.trySend(Unit)
+                }
+            }
+
+            override fun onLost(network: Network) {
+                known.remove(network)
+                networkDown("network lost")
+            }
         }
         val request = NetworkRequest.Builder()
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
@@ -218,17 +248,23 @@ object BridgeClient {
             .removeCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
             .build()
         try {
-            context.getSystemService(ConnectivityManager::class.java).registerNetworkCallback(request, callback)
+            cm.registerNetworkCallback(request, callback)
             networkCallback = callback
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't watch network changes: $e")
         }
         // The hotspot isn't a "network" to apps; its on/off broadcast still arrives.
         val receiver = object : BroadcastReceiver() {
-            override fun onReceive(context: Context, intent: Intent) = networkChanged("hotspot changed")
+            override fun onReceive(context: Context, intent: Intent) {
+                when (intent.getIntExtra(EXTRA_WIFI_AP_STATE, -1)) {
+                    WIFI_AP_STATE_ENABLED -> networkUp("hotspot on") { hotspotReady() }
+                    WIFI_AP_STATE_DISABLED -> networkDown("hotspot off")
+                    else -> Unit   // enabling/disabling: wait for the final state
+                }
+            }
         }
         ContextCompat.registerReceiver(
-            context, receiver, IntentFilter("android.net.wifi.WIFI_AP_STATE_CHANGED"), ContextCompat.RECEIVER_NOT_EXPORTED
+            context, receiver, IntentFilter(WIFI_AP_STATE_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED
         )
         hotspotReceiver = receiver
     }
@@ -240,14 +276,97 @@ object BridgeClient {
         hotspotReceiver = null
     }
 
-    private fun networkChanged(why: String) {
+    // android.net.wifi.WifiManager's hotspot broadcast (hidden API constants).
+    private const val WIFI_AP_STATE_CHANGED = "android.net.wifi.WIFI_AP_STATE_CHANGED"
+    private const val EXTRA_WIFI_AP_STATE = "wifi_state"
+    private const val WIFI_AP_STATE_DISABLED = 11
+    private const val WIFI_AP_STATE_ENABLED = 13
+
+    /** When a local network last came up (elapsedRealtime), for the locator's second pass. */
+    @Volatile private var lastNetworkUpAt = 0L
+    /** Re-check readiness now (link properties changed) instead of at the next poll. */
+    private val readinessPoke = Channel<Unit>(Channel.CONFLATED)
+
+    /** The usable local IPv4 addresses on [lp] (Wi-Fi, not mobile data or VPNs). */
+    private fun usableIpv4(lp: LinkProperties?): Set<String> {
+        val name = lp?.interfaceName ?: return emptySet()
+        if (!MacLocator.isLocalInterface(name)) return emptySet()
+        return lp.linkAddresses
+            .filter { MacLocator.isUsableAddress(it.address, it.prefixLength) }
+            .mapNotNull { la -> la.address.hostAddress?.let { "$it/${la.prefixLength}" } }
+            .toSet()
+    }
+
+    /**
+     * Null while [network] is a local network still waiting for its IPv4
+     * address; otherwise what to log (empty for networks that don't matter
+     * here, like mobile data, or one that's gone).
+     */
+    private fun networkReady(cm: ConnectivityManager, network: Network): String? {
+        val lp = cm.getLinkProperties(network) ?: return ""
+        val name = lp.interfaceName ?: return ""
+        if (!MacLocator.isLocalInterface(name)) return ""
+        val addresses = usableIpv4(lp)
+        return if (addresses.isEmpty()) null else "$name ${addresses.joinToString()}"
+    }
+
+    /** Like [networkReady], for the hotspot: its swlan/ap interface has an IPv4 address. */
+    private fun hotspotReady(): String? =
+        MacLocator.localSubnets().firstOrNull { it.subnet.isHotspot }
+            ?.let { "${it.name} ${Ipv4.format(it.subnet.address)}/${it.subnet.prefix}" }
+
+    /** A network went away: check the connection now. */
+    private fun networkDown(why: String) {
         val s = scope ?: return
         s.launch {
-            delay(1_500)   // let addresses and routes settle
             Log.i(TAG, "Network change ($why): checking the connection")
             if (_state.value is State.Connected) livenessCheck.trySend(Unit) else wakeUp()
         }
     }
+
+    /**
+     * A network came up: wait until [ready] says it's usable (see
+     * [networkReady]), at most [NetworkReadiness.MAX_WAIT_MS], then check
+     * the connection or retry now.
+     */
+    private fun networkUp(why: String, ready: () -> String?) {
+        val s = scope ?: return
+        s.launch {
+            val start = SystemClock.elapsedRealtime()
+            var detail: String?
+            while (true) {
+                val elapsed = SystemClock.elapsedRealtime() - start
+                detail = runCatching(ready).getOrNull()
+                when (NetworkReadiness.decide(elapsed, detail != null)) {
+                    NetworkReadiness.Decision.READY -> {
+                        if (!detail.isNullOrEmpty()) {
+                            lastNetworkUpAt = SystemClock.elapsedRealtime()
+                            Log.i(TAG, "Network ready after $elapsed ms ($why: $detail)")
+                        }
+                        break
+                    }
+                    NetworkReadiness.Decision.TIMED_OUT -> {
+                        lastNetworkUpAt = SystemClock.elapsedRealtime()
+                        Log.i(TAG, "Network not ready after $elapsed ms ($why); going ahead anyway")
+                        break
+                    }
+                    NetworkReadiness.Decision.WAIT ->
+                        withTimeoutOrNull(READINESS_POLL_MS) { readinessPoke.receive() }
+                }
+            }
+            if (detail == "") {
+                // Not a local network (mobile data, VPN): just check, as before.
+                Log.i(TAG, "Network change ($why): checking the connection")
+            }
+            if (_state.value is State.Connected) livenessCheck.trySend(Unit) else wakeUp()
+        }
+    }
+
+    private const val READINESS_POLL_MS = 200L
+
+    /** True if a local network came up recently, so the locator should try its quick pass twice. */
+    private fun networkJustChanged(): Boolean =
+        NetworkReadiness.shouldRetryQuickPass(SystemClock.elapsedRealtime(), lastNetworkUpAt)
 
     /** True while an authenticated connection is up. */
     val isConnected: Boolean get() = _state.value is State.Connected
@@ -298,9 +417,10 @@ object BridgeClient {
             _state.value = lostReason?.let { State.Reconnecting(it) } ?: State.Searching
             val expectedId = offer?.macId ?: paired?.macId
             val host = if (offer != null) {
-                if (MacLocator.isReachable(offer.host, expectedId)) offer.host else MacLocator.find(null, expectedId)
+                if (MacLocator.isReachable(offer.host, expectedId)) offer.host
+                else MacLocator.find(null, expectedId, useMemory = false, justChanged = ::networkJustChanged)
             } else {
-                MacLocator.find(paired?.lastHost, expectedId)
+                MacLocator.find(paired?.lastHost, expectedId, justChanged = ::networkJustChanged)
             }
 
             val reason = if (host == null) {
@@ -477,7 +597,9 @@ object BridgeClient {
                             PairingStore.completePairing(offer, macName)
                             Log.i(TAG, "Paired with $macName")
                         }
-                        PairingStore.updateMac(macName, host)
+                        val networkKey = MacLocator.networkKeyFor(host)
+                        PairingStore.updateMac(macName, host, networkKey)
+                        if (networkKey != null) Log.i(TAG, "Remembered $host for $networkKey")
 
                         // Start in sync: drop anything queued for an earlier
                         // connection, send the current notifications, then

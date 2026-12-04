@@ -2,16 +2,20 @@ package com.tellora.android.networking
 
 import android.os.SystemClock
 import android.util.Log
+import com.tellora.android.pairing.PairingStore
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
+import java.net.DatagramSocket
 import java.net.Inet4Address
+import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.NetworkInterface
 import java.net.Socket
@@ -22,13 +26,17 @@ import java.net.Socket
  *
  * The phone can open connections to hotspot clients, but the hotspot
  * firewall blocks clients from connecting to the phone, so the phone looks
- * for the computer: first at the last address that worked, then by trying
+ * for the computer: first at the addresses that worked on the networks the
+ * phone is on now, then at the last address that worked, then by trying
  * the Tellora port on every address of each local subnet. Addresses where a
  * different Tellora computer answered are skipped for a while ([wrongHosts]).
  */
 object MacLocator {
 
     private const val TAG = "Tellora"
+
+    /** Timeout for each remembered address, tried before any scan. */
+    private const val REMEMBERED_TIMEOUT_MS = 1_200
 
     /** Hosts where another Tellora computer answered recently. */
     val wrongHosts = WrongHosts(clock = { SystemClock.elapsedRealtime() })
@@ -42,21 +50,88 @@ object MacLocator {
     /**
      * Finds a host with the Tellora port open, skipping addresses where a
      * computer other than [expectedId] answered recently.
+     *
+     * First the computer's remembered address on each network the phone is
+     * on now (hotspot first), then [lastKnownHost], each with a short
+     * timeout; then the nearby addresses; then the rest of larger networks.
+     * If the quick part finds nothing and [justChanged] says a network only
+     * just came up (Wi-Fi may still be settling), it waits a moment and runs
+     * the quick part once more before the slow wide scan. [useMemory] is
+     * false when looking for a computer from a new QR code, whose addresses
+     * aren't the remembered ones.
      */
-    suspend fun find(lastKnownHost: String?, expectedId: String?): String? = withContext(Dispatchers.IO) {
-        if (lastKnownHost != null) {
-            if (wrongHosts.isWrong(lastKnownHost, expectedId)) {
-                Log.i(TAG, "Skipped $lastKnownHost: a different computer answered there recently")
-            } else if (isPortOpen(lastKnownHost, 1500)) {
-                return@withContext lastKnownHost
-            }
+    suspend fun find(
+        lastKnownHost: String?,
+        expectedId: String?,
+        useMemory: Boolean = true,
+        justChanged: () -> Boolean = { false },
+    ): String? = withContext(Dispatchers.IO) {
+        quickPass(lastKnownHost, expectedId, useMemory)?.let { return@withContext it }
+        if (justChanged()) {
+            Log.i(TAG, "Second pass: nothing found right after a network change; " +
+                "trying the remembered hosts and nearby addresses again in ${NetworkReadiness.SECOND_PASS_DELAY_MS / 1000}s")
+            delay(NetworkReadiness.SECOND_PASS_DELAY_MS)
+            quickPass(lastKnownHost, expectedId, useMemory)?.let { return@withContext it }
         }
+        val subnets = localSubnets()
+        val skip = rememberedCandidates(subnets, lastKnownHost, useMemory).map { it.host }.toSet()
+        scan(usable(widerHosts(subnets), skip, expectedId), parallel = 64, timeoutMs = 700)
+    }
 
-        val (nearby, wider) = candidateHosts()
+    /** The remembered hosts, then the nearby scan. */
+    private suspend fun quickPass(lastKnownHost: String?, expectedId: String?, useMemory: Boolean): String? {
+        val subnets = localSubnets()
+        for (s in subnets) Log.i(TAG, "Local network ${s.name}: ${Ipv4.format(s.subnet.address)}/${s.subnet.prefix}")
+        if (useMemory) {
+            PairingStore.migrateLegacyHost(subnets.map { it.subnet })
+                ?.let { Log.i(TAG, "Remembered $it (moved from the single last host)") }
+        }
+        val remembered = rememberedCandidates(subnets, lastKnownHost, useMemory)
+        for (candidate in remembered) {
+            if (wrongHosts.isWrong(candidate.host, expectedId)) {
+                Log.i(TAG, "Skipped ${candidate.host}: a different computer answered there recently")
+                continue
+            }
+            if (candidate.networkKey != null) {
+                Log.i(TAG, "Trying remembered host ${candidate.host} for ${candidate.networkKey}")
+            } else {
+                Log.i(TAG, "Trying last host ${candidate.host}")
+            }
+            if (isPortOpen(candidate.host, REMEMBERED_TIMEOUT_MS)) return candidate.host
+        }
         // Gently first: too many probes at once flood the Wi-Fi with ARP
         // requests and the computer's answer gets lost.
-        scan(usable(nearby, lastKnownHost, expectedId), parallel = 48, timeoutMs = 700)
-            ?: scan(usable(wider, lastKnownHost, expectedId), parallel = 64, timeoutMs = 700)
+        val skip = remembered.map { it.host }.toSet()
+        return scan(usable(nearbyHosts(subnets), skip, expectedId), parallel = 48, timeoutMs = 700)
+    }
+
+    private fun rememberedCandidates(
+        subnets: List<LocalSubnet>,
+        lastKnownHost: String?,
+        useMemory: Boolean,
+    ): List<HostMemory.Candidate> =
+        (if (useMemory) PairingStore.hostMemory() else HostMemory()).candidates(subnets.map { it.subnet }, lastKnownHost)
+
+    /**
+     * The network key ([Subnet.key]) of the local network used to reach
+     * [host]: the local address the system routes to it from, matched to
+     * its interface for the prefix. Falls back to the local network that
+     * contains [host].
+     */
+    suspend fun networkKeyFor(host: String): String? = withContext(Dispatchers.IO) {
+        val viaRoute = try {
+            DatagramSocket().use { socket ->
+                // A UDP "connect" sends nothing; it only picks the route.
+                socket.connect(InetAddress.getByName(host), NetworkConfig.PORT)
+                val local = socket.localAddress as? Inet4Address
+                val ni = local?.let { NetworkInterface.getByInetAddress(it) }
+                val ia = ni?.interfaceAddresses?.firstOrNull { it.address == local }
+                if (local != null && ia != null && isLocalInterface(ni.name)) Subnet.keyOf(local.hostAddress ?: "", ia.networkPrefixLength.toInt()) else null
+            }
+        } catch (e: Exception) {
+            null
+        }
+        viaRoute ?: localSubnets().firstOrNull { it.subnet.contains(host) }?.subnet?.key
     }
 
     /** True if [host] answers and isn't known to be a different computer. */
@@ -68,8 +143,8 @@ object MacLocator {
         return withContext(Dispatchers.IO) { isPortOpen(host, 1500) }
     }
 
-    private fun usable(hosts: List<String>, lastKnownHost: String?, expectedId: String?): List<String> {
-        val candidates = hosts.filter { it != lastKnownHost }
+    private fun usable(hosts: List<String>, alreadyTried: Set<String>, expectedId: String?): List<String> {
+        val candidates = hosts.filter { it !in alreadyTried }
         val kept = wrongHosts.filter(candidates, expectedId)
         if (kept.size != candidates.size) {
             val skipped = candidates - kept.toSet()
@@ -101,44 +176,62 @@ object MacLocator {
         }
     }
 
+    /** A usable local IPv4 network and the interface it is on. */
+    class LocalSubnet(val name: String, val subnet: Subnet)
+
+    private val skipPrefixes = listOf("rmnet", "ccmni", "dummy", "tun", "lo", "p2p")
+
+    /** True for the phone's hotspot interface (e.g. swlan0, ap0). */
+    fun isHotspotInterface(name: String): Boolean = name.startsWith("swlan") || name.startsWith("ap")
+
+    /** True for interfaces that can lead to the computer: Wi-Fi and the hotspot, not mobile data or VPNs. */
+    fun isLocalInterface(name: String): Boolean = skipPrefixes.none { name.startsWith(it) }
+
+    /** True if [address]/[prefix] is a private address on a network size the locator scans. */
+    fun isUsableAddress(address: InetAddress, prefix: Int): Boolean =
+        address is Inet4Address && address.isSiteLocalAddress && prefix in 16..30
+
     /**
-     * Every other address on the phone's local IPv4 subnets: the hotspot
-     * (e.g. swlan0) and Wi-Fi, not mobile data. Ordered so the likely ones
-     * come first: the hotspot, then the phone's own /24 on each network, then
-     * the rest of larger networks (routers often use /21–/23), up to /21.
+     * The phone's local IPv4 networks: the hotspot (e.g. swlan0) and Wi-Fi,
+     * not mobile data. The hotspot comes first: that's where the computer
+     * usually is.
      */
-    private fun candidateHosts(): Pair<List<String>, List<String>> {
-        val skipPrefixes = listOf("rmnet", "ccmni", "dummy", "tun", "lo", "p2p")
-        val nearby = mutableListOf<String>()
-        val wider = mutableListOf<String>()
+    fun localSubnets(): List<LocalSubnet> {
         val interfaces = try {
             NetworkInterface.getNetworkInterfaces()?.toList().orEmpty()
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't list network interfaces: ${e.message}")
             emptyList()
         }
-        // The hotspot interface first: that's where the Mac usually is.
-        val ordered = interfaces.sortedBy { if (it.name.startsWith("swlan") || it.name.startsWith("ap")) 0 else 1 }
-        for (ni in ordered) {
-            if (!ni.isUp || ni.isLoopback || skipPrefixes.any { ni.name.startsWith(it) }) continue
+        val out = mutableListOf<LocalSubnet>()
+        for (ni in interfaces.sortedBy { if (isHotspotInterface(it.name)) 0 else 1 }) {
+            val up = try { ni.isUp && !ni.isLoopback } catch (e: Exception) { false }
+            if (!up || !isLocalInterface(ni.name)) continue
             for (ia in ni.interfaceAddresses) {
                 val addr = ia.address as? Inet4Address ?: continue
-                if (!addr.isSiteLocalAddress) continue
                 val prefix = ia.networkPrefixLength.toInt()
-                if (prefix !in 16..30) continue
-                Log.i(TAG, "Local network ${ni.name}: ${addr.hostAddress}/$prefix")
-                val own = addr.toInt()
-                val inner = range(own, maxOf(prefix, 24))
-                for (ip in inner) if (ip != own) nearby += ip.toDotted()
-                if (prefix < 24) {
-                    for (ip in range(own, maxOf(prefix, 21))) {
-                        if (ip != own && ip !in inner) wider += ip.toDotted()
-                    }
-                }
+                if (!isUsableAddress(addr, prefix)) continue
+                val ip = Ipv4.fromBytes(addr.address) ?: continue
+                out += LocalSubnet(ni.name, Subnet(ip, prefix, isHotspot = isHotspotInterface(ni.name)))
             }
         }
-        val first = nearby.distinct()
-        return first to (wider.distinct() - first.toSet())
+        return out
+    }
+
+    /** Every other address in the phone's own /24 on each network (or the whole network if smaller). */
+    private fun nearbyHosts(subnets: List<LocalSubnet>): List<String> =
+        subnets.flatMap { s ->
+            val own = s.subnet.address
+            range(own, maxOf(s.subnet.prefix, 24)).filter { it != own }.map(Ipv4::format)
+        }.distinct()
+
+    /** The rest of networks larger than /24 (routers often use /21–/23), up to /21. */
+    private fun widerHosts(subnets: List<LocalSubnet>): List<String> {
+        val nearby = nearbyHosts(subnets).toSet()
+        return subnets.filter { it.subnet.prefix < 24 }.flatMap { s ->
+            val own = s.subnet.address
+            range(own, maxOf(s.subnet.prefix, 21)).filter { it != own }.map(Ipv4::format)
+        }.distinct().filter { it !in nearby }
     }
 
     /** Host addresses of the /[prefix] network containing [own]. */
@@ -155,10 +248,4 @@ object MacLocator {
         } catch (e: Exception) {
             false
         }
-
-    private fun Inet4Address.toInt(): Int =
-        address.fold(0) { acc, b -> (acc shl 8) or (b.toInt() and 0xFF) }
-
-    private fun Int.toDotted(): String =
-        "${(this ushr 24) and 0xFF}.${(this ushr 16) and 0xFF}.${(this ushr 8) and 0xFF}.${this and 0xFF}"
 }
