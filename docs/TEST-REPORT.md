@@ -431,8 +431,8 @@ Bugs found and fixed while testing:
 - `dist/`: `Tellora-2.1.0-macOS.zip`, `Tellora-2.1.0-Android.apk`, `Tellora-2.0.2-Windows.zip`.
 
 **Not verified:** a real cable unplug (simulated with `adb kill-server`); the Mac window's mouse, keyboard and toolbar
-by hand (the same messages were sent through the debug URLs, and someone did click in the window during the test:
-the Mac logged real input and the phone reacted); a phone restart (the helper then has to be started again);
+by hand (the same messages were sent through the debug URLs; the Mac also logged input coming from the open window
+during the test, followed by new frames); a phone restart (the helper then has to be started again);
 the Phone ⇄ Desktop toolbar switch itself (the same `mirror_start` with `mode: "desktop"` was tested).
 
 **Known limits:** secure windows (the PIN bouncer, banking apps) are black on the Mac, as with any capture without
