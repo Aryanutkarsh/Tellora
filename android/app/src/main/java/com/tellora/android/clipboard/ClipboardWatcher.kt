@@ -1,6 +1,9 @@
 package com.tellora.android.clipboard
 
 import android.Manifest
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -10,6 +13,7 @@ import android.os.Looper
 import android.provider.Settings
 import android.util.Log
 import androidx.core.content.ContextCompat
+import com.tellora.android.MainActivity
 import com.tellora.android.networking.BridgeClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -35,6 +39,20 @@ import kotlinx.coroutines.launch
 object ClipboardWatcher {
 
     private const val TAG = "Tellora"
+    private const val CHANNEL_ID = "clipboard"
+    private const val PAUSED_NOTIFICATION_ID = 44
+
+    /*
+     * Android 13+ shows "Allow access to all device logs?" only when the app
+     * is ON SCREEN as the reader starts. Started in the background (after a
+     * reboot or update) it is refused silently, and Android then ignores new
+     * requests from the app for about a minute. So the reader is only ever
+     * started while Tellora is open; after a restart a notification asks the
+     * user to open it. One approval lasts as long as the reader keeps running.
+     */
+    @Volatile private var appResumed = false
+    @Volatile private var pausedSinceReaderStart = false
+    private var retryJob: Job? = null
 
     private var job: Job? = null
     private var probeJob: Job? = null
@@ -61,16 +79,18 @@ object ClipboardWatcher {
 
     val isRunning: Boolean get() = job?.isActive == true
 
+    /**
+     * Called by the service. Registers the clipboard listener; the log reader
+     * itself waits until Tellora is on screen ([onAppResumed]).
+     */
     fun start(context: Context, scope: CoroutineScope) {
         val app = context.applicationContext
         this.scope = scope
-        if (isRunning) return
-        _logAccess.value = null
+        if (listener != null) return
         if (!canReadLogs(app)) {
             Log.i(TAG, "Clipboard watcher off: READ_LOGS not granted")
             return
         }
-
         // The listener itself never gets called in the background; registering
         // it makes the system log a denial on every clipboard change.
         val clipboard = app.getSystemService(ClipboardManager::class.java)
@@ -78,7 +98,38 @@ object ClipboardWatcher {
         listener = l
         Handler(Looper.getMainLooper()).post { clipboard.addPrimaryClipChangedListener(l) }
 
-        job = scope.launch(Dispatchers.IO) {
+        if (appResumed) {
+            startReader(app)
+        } else {
+            _logAccess.value = false
+            Log.i(TAG, "Clipboard watcher: waiting for Tellora to be opened to ask for log access")
+            showPausedNotification(app)
+        }
+    }
+
+    /** Tellora's window is on screen: the one moment Android will ask the user. */
+    fun onAppResumed(context: Context) {
+        appResumed = true
+        pausedSinceReaderStart = true   // came back from something (maybe the dialog)
+        val app = context.applicationContext
+        if (scope == null || !canReadLogs(app)) return
+        if (!isRunning) {
+            startReader(app)
+        }
+    }
+
+    fun onAppPaused() {
+        appResumed = false
+        pausedSinceReaderStart = true   // e.g. the log-access dialog covered the app
+    }
+
+    private fun startReader(app: Context) {
+        val s = scope ?: return
+        if (isRunning) return
+        _logAccess.value = null
+        pausedSinceReaderStart = false
+        cancelPausedNotification(app)
+        job = s.launch(Dispatchers.IO) {
             try {
                 // -T 1: start at the newest line, so old denials don't fire.
                 val p = ProcessBuilder("logcat", "-T", "1", "-v", "brief", "ClipboardService:V", "*:S")
@@ -90,6 +141,8 @@ object ClipboardWatcher {
                     // Any ClipboardService line proves the system lets us read its logs.
                     if (_logAccess.value != true && line.contains("ClipboardService")) {
                         _logAccess.value = true
+                        retryJob?.cancel()
+                        cancelPausedNotification(app)
                         Log.i(TAG, "Clipboard watcher: log access confirmed")
                     }
                     if (line.contains(app.packageName)) onClipboardChanged(app)
@@ -98,6 +151,56 @@ object ClipboardWatcher {
                 Log.w(TAG, "Clipboard watcher stopped: $e")
             }
         }
+        watchForSilentRefusal(app)
+    }
+
+    /**
+     * If Android is still in its one-minute lockout it refuses without showing
+     * the dialog, so the app stays on screen. Notice that and ask again a bit
+     * later, while Tellora is still open, instead of making the user tap repeatedly.
+     */
+    private fun watchForSilentRefusal(app: Context) {
+        val s = scope ?: return
+        retryJob?.cancel()
+        retryJob = s.launch(Dispatchers.IO) {
+            delay(3_000)
+            if (_logAccess.value == true || pausedSinceReaderStart || !appResumed) return@launch
+            // No dialog appeared: Android refused silently. Try again until it asks.
+            repeat(6) { attempt ->
+                Log.i(TAG, "Clipboard watcher: Android didn't ask yet; retrying in 15 s (${attempt + 1}/6)")
+                delay(15_000)
+                if (_logAccess.value == true || !appResumed) return@launch
+                stopReader()
+                startReader(app)
+                delay(3_000)
+                if (pausedSinceReaderStart || _logAccess.value == true) return@launch
+            }
+        }
+    }
+
+    private fun showPausedNotification(app: Context) {
+        if (!canOpenReader(app)) return   // automatic mode needs the overlay permission anyway
+        val nm = app.getSystemService(NotificationManager::class.java)
+        nm.createNotificationChannel(NotificationChannel(CHANNEL_ID, "Clipboard", NotificationManager.IMPORTANCE_DEFAULT))
+        val open = PendingIntent.getActivity(
+            app, 6, Intent(app, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
+        nm.notify(
+            PAUSED_NOTIFICATION_ID,
+            android.app.Notification.Builder(app, CHANNEL_ID)
+                .setSmallIcon(android.R.drawable.ic_menu_edit)
+                .setContentTitle("Automatic clipboard is paused")
+                .setContentText("Tap to turn it back on, then tap Allow.")
+                .setContentIntent(open)
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+                .build()
+        )
+    }
+
+    private fun cancelPausedNotification(app: Context) {
+        app.getSystemService(NotificationManager::class.java).cancel(PAUSED_NOTIFICATION_ID)
     }
 
     /**
@@ -117,23 +220,28 @@ object ClipboardWatcher {
             if (_logAccess.value != true) {
                 _logAccess.value = false
                 Log.w(TAG, "Clipboard watcher: no log access (device-logs prompt not allowed)")
+                if (!appResumed) showPausedNotification(app)
             }
         }
     }
 
-    /** Restarts the log reader so Android asks for log access again. Call while the app is on screen. */
+    /** The "Allow log access" button: restart the reader while the app is on screen, so Android asks. */
     fun restart(context: Context) {
-        val s = scope ?: return
-        stop(context)
-        start(context, s)
+        stopReader()
+        startReader(context.applicationContext)
     }
 
-    fun stop(context: Context) {
-        probeJob?.cancel()
+    private fun stopReader() {
         process?.destroy()
         process = null
         job?.cancel()
         job = null
+    }
+
+    fun stop(context: Context) {
+        probeJob?.cancel()
+        retryJob?.cancel()
+        stopReader()
         listener?.let { l ->
             val clipboard = context.applicationContext.getSystemService(ClipboardManager::class.java)
             Handler(Looper.getMainLooper()).post { clipboard.removePrimaryClipChangedListener(l) }

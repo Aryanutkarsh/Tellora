@@ -50,8 +50,7 @@ class BridgeService : Service() {
         ScreenMirror.init(this, scope)
         BridgeClient.start(this, scope)
         CallMonitor.start(this)
-        ClipboardWatcher.start(this, scope)
-        ClipboardWatcher.probe(this)
+        ClipboardWatcher.start(this, scope)   // the log reader itself starts when Tellora is opened
         DeviceStatus.start(this)
 
         // Keep the ongoing notification in step with the connection.

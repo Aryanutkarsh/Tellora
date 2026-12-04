@@ -86,6 +86,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         if (FindPhone.isRinging) FindPhone.stop()
+        // On screen: the only moment Android will show its log-access dialog.
+        ClipboardWatcher.onAppResumed(this)
+    }
+
+    override fun onPause() {
+        super.onPause()
+        ClipboardWatcher.onAppPaused()
     }
 
     /** Leaving the app is the moment to check the clipboard watcher can see copies. */
