@@ -193,7 +193,7 @@ Phone (client)                         Mac (server)
 | `model` | string | Hardware model. |
 | `platform` | string | `"android"` or `"macos"`. |
 | `appVersion` | string | Tellora app version. |
-| `capabilities` | string[] | Optional features this side supports. Unknown values are ignored. Defined so far: `"clipboard_image"` (see [Clipboard images](#clipboard-images)). The Mac (2.0.5+) and the phone (2.0.6+) send it; the Windows app sends `[]`. |
+| `capabilities` | string[] | Optional features this side supports. Unknown values are ignored. Defined so far: `"clipboard_image"` (see [Clipboard images](#clipboard-images)); phone only: `"remote_control"` and `"desktop_mode"` (see [Remote control](#remote-control-sealed)). The Mac (2.0.5+) and the phone (2.0.6+) send it; the Windows app sends `[]`. |
 
 ### `auth` — phone → Mac, unencrypted
 
@@ -449,7 +449,7 @@ streamed, never loaded whole.
 ### Binary frames (file data)
 
 File data (and [clipboard images](#clipboard-images) and
-[mirrored video](#screen-mirroring-sealed-view-only)) travels in **binary WebSocket frames**, encrypted with the same
+[mirrored video](#screen-mirroring-sealed)) travels in **binary WebSocket frames**, encrypted with the same
 keys, and sharing the **same per-direction sequence counter** as text
 `sealed` messages:
 
@@ -493,23 +493,100 @@ recognise (the frame still uses up its `seq`).
   permission; partial files in the app cache). Name clashes get " (2)" etc.
   on the Mac and MediaStore's own renaming on the phone.
 
-## Screen mirroring (sealed, view only)
+## Screen mirroring (sealed)
 
-The Mac asks; the phone shows Android's screen-capture consent (every time),
-then streams its screen as H.264 in binary frames.
+The Mac asks; the phone streams its screen as H.264 in binary frames. How
+the phone captures depends on [remote control](#remote-control-sealed): with
+its helper running, there's no dialog and the Mac can send input; without it,
+the phone shows Android's screen-capture consent (every time) and it's view
+only.
 
 | Type | Direction | Payload |
 |---|---|---|
-| `mirror_start` | Mac → phone | `{maxSize, bitrate, fps}`: long side in pixels, bits/s, frames/s |
+| `mirror_start` | Mac → phone | `{maxSize, bitrate, fps, mode?, width?, height?, dpi?}`: long side in pixels, bits/s, frames/s. `mode` is `"phone"` (default) or `"desktop"` (helper only; `width`/`height`/`dpi` size the desktop display). A second `mirror_start` while streaming switches mode. |
 | `mirror_stop` | Mac → phone | `{}` |
 | `mirror_keyframe` | Mac → phone | `{}`: send a key frame now (after a decode error) |
-| `mirror_state` | phone → Mac | `{state, width?, height?, message?}`; state is `asking`, `active`, `stopped`, `denied` or `error` |
+| `mirror_state` | phone → Mac | `{state, width?, height?, message?, source?, mode?}`; state is `asking`, `active`, `stopped`, `denied` or `error`; `source` is `"helper"` (no consent, input works) or `"projection"` (MediaProjection); `mode` is `"phone"` or `"desktop"`. Phones before 2.1 send neither. |
 
 Video goes in binary frames (same format as file data) with the header
 `{"type":"mirror_frame","key":bool,"pts":µs,"w":int,"h":int}` and an H.264
 Annex B payload. Key frames start with the SPS and PPS. Width and height change
-when the phone rotates. When the network falls behind, the phone drops frames
-until the next key frame instead of queueing delay.
+when the phone rotates (or the desktop is resized). When the network falls
+behind, the phone drops frames until the next key frame instead of queueing
+delay; the Mac likewise drops frames its display layer can't take yet and
+asks for a key frame.
+
+## Remote control (sealed)
+
+Only between a phone that advertises `"remote_control"` (Tellora 2.1+) and a
+Mac that knows it; other peers (the Windows app, older apps) never see these
+messages.
+
+**The helper.** A separate process from Tellora's own APK, started from the
+Mac over USB with adb and running as the Android shell user, which may
+capture the screen without MediaProjection (`CAPTURE_VIDEO_OUTPUT`), create
+trusted displays (`ADD_TRUSTED_DISPLAY`) and inject input (`INJECT_EVENTS`):
+
+```
+adb shell "pkill -f 'tellora.android.helper.Helpe[r]'; H=com.tellora.android.helper;
+  CLASSPATH='<pm path com.tellora.android>' setsid nohup app_process / \"$H.Helper\" <token> <port> >/dev/null 2>&1 </dev/null &"
+```
+
+`token` is 32 random bytes as 64 hex digits, `port` a random port
+(20000–45000). `setsid nohup` detaches it from the adb session, so it keeps
+running after the cable is unplugged, until the phone restarts or it's told
+to exit. The `pkill` ends an older helper (the class name is split so it
+can't match the shell running the command).
+
+**Phone app ↔ helper** (on the phone only): TCP on `127.0.0.1:<port>`; the
+helper listens on loopback only. Handshake, both sides proving they hold the
+token without sending it:
+
+```
+helper → app : "TLH1" ‖ serverNonce (32 bytes)
+app → helper : clientNonce (32) ‖ HMAC-SHA256(token, "tellora-helper-client" ‖ serverNonce ‖ clientNonce)
+helper → app : HMAC-SHA256(token, "tellora-helper-server" ‖ clientNonce ‖ serverNonce)
+```
+
+A wrong proof closes the connection; 5 s to finish. Then frames
+`kind (1 byte) ‖ length (4, big-endian) ‖ body`: kind 1 is a JSON object
+(commands `hello`, `start`, `stop`, `keyframe`, `resize`, `input`, `ping`,
+`exit`; events `hello {version, desktop}`, `stream {state, width, height,
+mode, displayId}`), kind 2 is video (`header length ‖ mirror_frame header ‖
+Annex B`), forwarded to the Mac unchanged. The app keeps the port and token
+so it finds the helper again after it restarts. Code:
+`android/…/helper/HelperProtocol.kt`.
+
+| Type | Direction | Payload |
+|---|---|---|
+| `mirror_helper` | Mac → phone | `{port, token}`: the Mac just started a helper; connect to it. |
+| `mirror_helper_stop` | Mac → phone | `{}`: end the helper (`exit`). |
+| `mirror_helper_state` | phone → Mac | `{state, desktop?, message?}`. `state`: `none` (never started), `connecting`, `ready` (connected; `desktop` says whether it can create a desktop display), `gone` (it was running but isn't reachable any more, e.g. after a restart, or it's from an older app version; `message` says what to do). Sent after authentication and on every change. |
+| `mirror_input` | Mac → phone | See below. Ignored unless the helper is ready. |
+| `mirror_resize` | Mac → phone | `{width, height, dpi}`: desktop mode, the window was resized; the phone resizes the display. |
+
+`hello.capabilities` of the phone: `"remote_control"` always (2.1+);
+`"desktop_mode"` when the helper was already connected and able to create a
+desktop display at the time of the `hello`. `mirror_helper_state.desktop` is
+the live value.
+
+**`mirror_input`** (`kind` and its fields):
+
+| `kind` | Fields | Meaning |
+|---|---|---|
+| `touch` | `action` (`down`, `move`, `up`, `cancel`), `x`, `y` | One finger. `x`, `y` are 0…1 across the video (so across the display; the Mac maps window points through the letterboxing). |
+| `scroll` | `x`, `y`, `dx`, `dy` | Mouse-wheel scroll at a point, in Android scroll units (`AXIS_HSCROLL` / `AXIS_VSCROLL`; positive `dy` scrolls up, positive `dx` right). Clamped to ±10 per message. |
+| `key` | `code`, `action` (`down`, `up`, `press`; default `press`), `meta?` | An Android `KeyEvent` key code (1…400), e.g. 3 Home, 4 Back, 187 Recents, 26 Power, 24/25 Volume, 66 Enter, 67 Delete, 19–22 arrows. |
+| `text` | `text` | Typed into the focused field (up to 10,000 UTF-16 units). Printable ASCII, tab and newline are typed as key events; anything else is put on the phone's clipboard (as text from the Mac, so it isn't echoed back) and pasted (`KEYCODE_PASTE`). |
+| `wake` | | Turns the screen on and swipes up past the lock screen. A PIN, pattern or password still has to be entered (the bouncer is a secure window, so it shows black on the Mac). |
+
+**Desktop mode** (`mirror_start` with `mode: "desktop"`): the helper creates
+a new virtual display (public, presentation, own content only, touch,
+system decorations, trusted, own display group, always unlocked, own focus)
+of `width`×`height` at `dpi`, the system puts its secondary-display home on
+it (on Samsung: `com.honeyspace.dexservice.SecondaryLauncher`), and that
+display is streamed instead of the phone's screen. Input goes to that
+display. Switching back to `"phone"` removes the display and the apps on it.
 
 ## Planned message types (not implemented)
 
