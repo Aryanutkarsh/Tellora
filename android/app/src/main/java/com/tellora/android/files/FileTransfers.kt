@@ -108,6 +108,28 @@ object FileTransfers {
         app.getSystemService(NotificationManager::class.java).createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Received files", NotificationManager.IMPORTANCE_DEFAULT)
         )
+        purgeStalePartials()
+    }
+
+    /**
+     * Deletes partial files of incoming transfers abandoned more than a day
+     * ago. Recent ones stay so their transfers can still resume. Runs before
+     * the first connection, so it can't race a resuming transfer.
+     */
+    private fun purgeStalePartials() {
+        val dir = File(app.cacheDir, "partial")
+        val purged = PartialFiles.purgeStale(dir, System.currentTimeMillis())
+        val left = dir.listFiles()?.size ?: 0
+        Log.i(TAG, "Partial files: purged ${purged.files} older than 24 h (${purged.bytes} bytes), $left recent kept")
+    }
+
+    /** Deletes an incoming transfer's partial file (it won't be resumed). */
+    private fun discardPartial(id: String) {
+        incoming.remove(id)?.let { runCatching { it.close() } }
+        lastAck.remove(id)
+        val part = partFile(id)
+        val size = part.length()
+        if (part.exists() && part.delete()) Log.i(TAG, "Deleted partial file of $id ($size bytes)")
     }
 
     // MARK: Connection lifecycle
@@ -324,6 +346,7 @@ object FileTransfers {
                 Log.i(TAG, "Saved ${transfer.name}")
             } catch (e: Exception) {
                 setStatus(id, Status.Failed(e.message ?: "Couldn't save the file"))
+                discardPartial(id)
                 runCatching {
                     BridgeClient.sendJson(DONE, JSONObject().put("transferId", id).put("ok", false)
                         .put("message", e.message ?: "The phone couldn't save the file."))
@@ -372,23 +395,18 @@ object FileTransfers {
         setStatus(id, Status.Cancelled)
         acceptWaiters.remove(id)?.completeExceptionally(Cancelled())
         doneWaiters.remove(id)?.completeExceptionally(Cancelled())
-        if (!transfer.toMac) {
-            incoming.remove(id)?.close()
-            partFile(id).delete()
-        }
+        if (!transfer.toMac) discardPartial(id)
         reply(CANCEL, JSONObject().put("transferId", id).put("reason", reason))
     }
 
     private fun remoteCancelled(id: String, reason: String) {
-        val transfer = find(id) ?: return
+        // Unknown here (the app restarted since): still drop any partial.
+        val transfer = find(id) ?: return discardPartial(id)
         if (transfer.status.isFinished) return
         setStatus(id, Status.Failed(reason))
         acceptWaiters.remove(id)?.completeExceptionally(Rejected(reason))
         doneWaiters.remove(id)?.completeExceptionally(Rejected(reason))
-        if (!transfer.toMac) {
-            incoming.remove(id)?.close()
-            partFile(id).delete()
-        }
+        if (!transfer.toMac) discardPartial(id)
     }
 
     fun clearFinished() {
