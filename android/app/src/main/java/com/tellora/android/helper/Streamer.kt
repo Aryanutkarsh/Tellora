@@ -75,19 +75,19 @@ internal class Streamer(
         val config = config ?: return
         val display = display ?: return
         if (config.mode != Mode.DESKTOP) return
-        val (w, h) = desktopSize(width, height)
+        val (w, h, scaledDpi) = desktopSize(width, height, dpi, config.maxSize)
         val current = activeTarget ?: return
         if (w == current.width && h == current.height) return
         val old = encoder
         val (vw, vh) = VideoEncoder.scaled(w, h, config.maxSize)
         val newEncoder = newEncoder(vw, vh, config)
-        display.resize(w, h, dpi)
+        display.resize(w, h, scaledDpi)
         display.surface = newEncoder.surface
         encoder = newEncoder
         old?.release()
-        this.config = config.resized(w, h, dpi)
+        this.config = config.resized(w, h, scaledDpi)
         activeTarget = Injector.Target(current.displayId, w, h)
-        Log.i(ShellEnvironment.TAG, "Desktop display resized to ${w}x$h/$dpi, video ${vw}x$vh")
+        Log.i(ShellEnvironment.TAG, "Desktop display resized to ${w}x$h/$scaledDpi, video ${vw}x$vh")
         report(vw, vh)
     }
 
@@ -137,16 +137,27 @@ internal class Streamer(
 
     // MARK: Desktop
 
-    private fun desktopSize(width: Int, height: Int): Pair<Int, Int> {
+    /**
+     * The desktop display's size and density for a Mac window of [width]×[height].
+     *
+     * The display must be exactly as big as the video: a separate display is
+     * not scaled into a smaller encoder surface, it's cropped (in full screen
+     * the taskbar disappeared off the bottom). So when the window is bigger
+     * than the quality allows, the display shrinks to fit and its density
+     * drops by the same factor, so everything keeps its size on the Mac.
+     */
+    private fun desktopSize(width: Int, height: Int, dpi: Int, maxSize: Int): Triple<Int, Int, Int> {
+        val w0 = width.coerceIn(640, 3840)
+        val h0 = height.coerceIn(480, 2160)
+        val scale = minOf(1.0, maxSize.toDouble() / maxOf(w0, h0))
         // Multiples of 16, like the encoder's, so the video isn't stretched.
-        val w = (width.coerceIn(640, 3840) / 16) * 16
-        val h = (height.coerceIn(480, 2160) / 16) * 16
-        return w to h
+        val w = ((w0 * scale).toInt() / 16) * 16
+        val h = ((h0 * scale).toInt() / 16) * 16
+        return Triple(w, h, (dpi * scale).toInt().coerceIn(120, 480))
     }
 
     private fun startDesktop(config: Config) {
-        val (w, h) = desktopSize(config.width, config.height)
-        val dpi = config.dpi.coerceIn(120, 480)
+        val (w, h, dpi) = desktopSize(config.width, config.height, config.dpi.coerceIn(120, 480), config.maxSize)
         val (vw, vh) = VideoEncoder.scaled(w, h, config.maxSize)
         val encoder = newEncoder(vw, vh, config)
         this.encoder = encoder
