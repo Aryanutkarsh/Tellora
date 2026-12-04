@@ -21,8 +21,20 @@ import org.json.JSONObject
 object ClipboardSync {
 
     private const val TAG = "Tellora"
-    /** Larger text is not synced. */
+    /**
+     * Larger text is not synced. Counted in UTF-16 code units (Kotlin's
+     * `String.length`), the same unit the computer apps count, so an emoji
+     * counts as 2.
+     */
     const val MAX_CHARS = 200_000
+
+    /** Null if [text] may be synced, else the reason it can't. */
+    fun tooLongMessage(text: String): String? =
+        if (text.length > MAX_CHARS) {
+            "Text is too long to sync: ${text.length} UTF-16 units, the limit is $MAX_CHARS."
+        } else {
+            null
+        }
 
     /** The last text that crossed in either direction, to avoid echoes. */
     @Volatile
@@ -30,7 +42,10 @@ object ClipboardSync {
 
     /** Puts text from the Mac on the phone's clipboard. Returns an error or null. */
     fun applyFromMac(context: Context, text: String): String? {
-        if (text.length > MAX_CHARS) return "Text is too long to sync."
+        tooLongMessage(text)?.let {
+            Log.w(TAG, "Clipboard from Mac refused: $it")
+            return it
+        }
         lastSynced = text
         ClipboardWatcher.lastOwnWrite = System.currentTimeMillis()
         val clipboard = context.getSystemService(ClipboardManager::class.java)

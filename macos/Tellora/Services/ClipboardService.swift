@@ -71,7 +71,9 @@ final class ClipboardService {
     @ObservationIgnored private var pollTask: Task<Void, Never>?
     @ObservationIgnored private let log = Logger(subsystem: "com.tellora.mac", category: "clipboard")
 
-    static let maxChars = 200_000
+    /// Larger text isn't synced. Counted in UTF-16 code units (`text.utf16.count`),
+    /// the unit the phone counts too, so an emoji counts as 2.
+    static let maxUTF16Units = 200_000
 
     /// Pasteboard types that password managers and others use to say "don't sync me".
     private static let privateTypes: Set<NSPasteboard.PasteboardType> = [
@@ -123,8 +125,13 @@ final class ClipboardService {
         // This read is what macOS may ask permission for.
         guard let text = pasteboard.string(forType: .string), !text.isEmpty else { return }
         accessRefresh += 1
-        guard text.count <= Self.maxChars else {
-            log.notice("Clipboard text too long to sync")
+        let units = text.utf16.count
+        guard units <= Self.maxUTF16Units else {
+            log.notice("Clipboard text too long to sync (\(units) UTF-16 units, limit \(Self.maxUTF16Units))")
+            if manual {
+                record(Entry(direction: .toPhone, text: text, date: .now,
+                             status: .failed("Too long to sync (over \(Self.maxUTF16Units) UTF-16 units)")))
+            }
             return
         }
         if !manual && text == lastSynced { return }
@@ -139,7 +146,7 @@ final class ClipboardService {
         Task {
             do {
                 try await connection.sendToPhone(ClipboardMessage.update, ClipboardUpdatePayload(text: text))
-                log.info("Sent clipboard to phone (\(text.count) chars)")
+                log.info("Sent clipboard to phone (\(text.count) chars, \(text.utf16.count) UTF-16 units)")
             } catch {
                 update(entry.id, .failed(error.localizedDescription))
             }
@@ -157,6 +164,11 @@ final class ClipboardService {
                 Task { try? await connection?.sendToPhone(ClipboardMessage.ack, ClipboardAckPayload(ok: true, message: nil)) }
             case ClipboardMessage.ack:
                 let ack = try MessageCodec.payload(ClipboardAckPayload.self, from: raw)
+                if ack.ok {
+                    log.info("Phone set its clipboard")
+                } else {
+                    log.notice("Phone refused the clipboard: \(ack.message ?? "no reason given", privacy: .public)")
+                }
                 // Acks arrive in order, and history is newest first: match the oldest pending send.
                 if let pending = history.last(where: { if case .sending = $0.status { $0.direction == .toPhone } else { false } }) {
                     update(pending.id, ack.ok ? .delivered : .failed(ack.message ?? "The phone couldn't set its clipboard."))
