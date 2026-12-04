@@ -2,7 +2,8 @@
 # Xcode build phase: copies Android's adb into Tellora.app/Contents/Helpers
 # and signs it to inherit the app's sandbox. adb is from the Android SDK
 # platform-tools (Apache-2.0; its NOTICE goes into Resources/adb-NOTICE.txt).
-# Override the source folder with TELLORA_ADB_DIR.
+# Override the source folder with TELLORA_ADB_DIR. The target turns off
+# user-script sandboxing: codesign writes a temporary file next to adb.
 set -eu
 SRC="${TELLORA_ADB_DIR:-$HOME/Library/Android/sdk/platform-tools}"
 if [ ! -x "$SRC/adb" ]; then
