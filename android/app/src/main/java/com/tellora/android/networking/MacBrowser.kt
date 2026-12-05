@@ -4,14 +4,14 @@ import android.content.Context
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import android.os.SystemClock
 import android.util.Log
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
-import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
-import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import java.net.Inet4Address
 import java.net.InetAddress
 import java.util.concurrent.CountDownLatch
@@ -95,22 +95,36 @@ object MacBrowser {
         seen.value = emptyMap()
     }
 
+    /** How often an announced address that didn't answer is tried again. */
+    private const val RETRY_MS = 2_000L
+
     /**
      * Waits until a computer with [expectedId] (any, if null) has announced
      * itself at an address that answers on the Tellora port and that
      * [skip] doesn't rule out, and returns that address.
+     *
+     * An announced address that doesn't answer yet is tried again every
+     * [RETRY_MS]: a computer that just joined a network can announce itself
+     * a moment before it is reachable.
      */
     suspend fun awaitReachable(expectedId: String?, skip: (String) -> Boolean): String {
-        val tried = mutableSetOf<String>()
+        val lastTry = mutableMapOf<String, Long>()
         while (true) {
-            val host = seen.map { all ->
-                all.values.firstOrNull { (expectedId == null || it.id == null || it.id == expectedId) && it.host !in tried }?.host
-            }.filterNotNull().first()
-            tried += host
-            if (skip(host)) continue
-            if (withContext(Dispatchers.IO) { MacLocator.isPortOpen(host, 1_500) }) {
-                Log.i(TAG, "Found the computer by its announcement at $host")
-                return host
+            val now = SystemClock.elapsedRealtime()
+            val snapshot = seen.value
+            val due = snapshot.values
+                .filter { expectedId == null || it.id == null || it.id == expectedId }
+                .map { it.host }
+                .firstOrNull { !skip(it) && now - (lastTry[it] ?: 0L) >= RETRY_MS }
+            if (due == null) {
+                // Wait for a new announcement, or until an address is due again.
+                withTimeoutOrNull(RETRY_MS) { seen.first { it != snapshot } }
+                continue
+            }
+            lastTry[due] = now
+            if (withContext(Dispatchers.IO) { MacLocator.isPortOpen(due, 1_500) }) {
+                Log.i(TAG, "Found the computer by its announcement at $due")
+                return due
             }
         }
     }
