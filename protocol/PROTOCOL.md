@@ -166,6 +166,15 @@ Phone (client)                         Mac (server)
   **10 s**, the Mac treats the connection as dead.
 - The phone also sends WebSocket-level pings every 15 s (Ktor), which the
   Mac's WebSocket layer answers on its own.
+- When nothing has come from the Mac for **6 s**, or the phone's network
+  changed, the phone sends a sealed `ping`. No frame within **6 s** means
+  the connection is dead (so a Mac that left the network is noticed in
+  about 12 s).
+- **Discovery.** The Mac announces itself with Bonjour as `_tellora._tcp`
+  on port 8765, TXT `id=<Mac deviceId>`, `v=1`. While looking for its
+  computer the phone listens for that announcement and, at the same time,
+  tries remembered addresses and scans its local subnets; whichever finds
+  the paired Mac first wins. The scan covers networks that block multicast.
 - On failure the phone retries with backoff: 1, 2, 4, 8, then every 15 s,
   searching for the Mac each time. The Mac keeps listening.
 

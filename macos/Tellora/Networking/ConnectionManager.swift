@@ -163,6 +163,15 @@ final class ConnectionManager {
             parameters.allowLocalEndpointReuse = true
 
             let listener = try NWListener(using: parameters, on: NWEndpoint.Port(rawValue: ProtocolInfo.port)!)
+            // Announce the Mac on the local network (Bonjour), so the phone
+            // finds it at once instead of trying every address: on a busy
+            // 2.4 GHz network a scan can miss it. The TXT id lets the phone
+            // pick its own computer when several run Tellora.
+            listener.service = NWListener.Service(
+                name: Host.current().localizedName ?? "Tellora",
+                type: ProtocolInfo.bonjourType,
+                txtRecord: NWTXTRecord(["id": MacIdentity.deviceId, "v": "1"])
+            )
             listener.stateUpdateHandler = { [weak self] state in
                 MainActor.assumeIsolated { self?.listenerStateChanged(state) }
             }

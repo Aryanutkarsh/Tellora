@@ -106,12 +106,15 @@ object BridgeClient {
     // A connection can die without either side being told (the Mac changed
     // network, Wi-Fi went away under it). TCP then takes minutes to notice, and
     // the phone would show Connected all that time. So the phone watches for
-    // silence: the Mac pings every 15 s, and a network change triggers a ping
-    // of our own that must be answered quickly.
+    // silence: the Mac pings every 15 s; after a few quiet seconds, or a
+    // network change, the phone pings too, and that must be answered quickly.
+    // So a Mac that left the network is noticed in about 12 s, not 35.
 
     /** No frame from the Mac for this long means the connection is dead. */
     private const val SILENCE_TIMEOUT_MS = 35_000L
-    /** After a network change, the Mac must answer our ping within this. */
+    /** Quiet this long, the phone checks the Mac is still there. */
+    private const val IDLE_PROBE_AFTER_MS = 6_000L
+    /** The Mac must answer the phone's ping within this. */
     private const val PROBE_TIMEOUT_MS = 6_000L
 
     @Volatile private var lastFrameAt = 0L
@@ -215,6 +218,7 @@ object BridgeClient {
         job?.cancel()
         job = null
         appContext?.let { unwatchNetworks(it) }
+        MacBrowser.stop()
         _state.value = State.Stopped
     }
 
@@ -452,6 +456,8 @@ object BridgeClient {
             // A QR code names the Mac's address; otherwise find the paired Mac.
             _state.value = lostReason?.let { State.Reconnecting(it) } ?: State.Searching
             val expectedId = offer?.macId ?: paired?.macId
+            // Hear the computer announce itself; cut a backoff pause short when it does.
+            MacBrowser.start(context) { if (!isConnected) wakeUp() }
             val host = if (offer != null) {
                 if (MacLocator.isReachable(offer.host, expectedId)) offer.host
                 else MacLocator.find(null, expectedId, useMemory = false, events = networkEvents)
@@ -668,6 +674,7 @@ object BridgeClient {
                         activeSession = this
                         activeChannel = authed
                         _state.value = State.Connected(host, macName, macModel)
+                        MacBrowser.stop()
                         FileTransfers.onConnected()
                         Log.i(TAG, "Connected to $macName ($macModel) at $host, encrypted")
                     }
@@ -699,7 +706,7 @@ object BridgeClient {
                 val ch = activeChannel
                 if (!connected || session == null || ch == null) continue
                 val now = SystemClock.elapsedRealtime()
-                if (asked && probeSentAt == 0L) {
+                if ((asked || now - lastFrameAt > IDLE_PROBE_AFTER_MS) && probeSentAt == 0L) {
                     probeSentAt = now
                     // Don't let a stuck send hold up the watchdog.
                     launch { withTimeoutOrNull(PROBE_TIMEOUT_MS) { runCatching { session.sendSealed(ch, Protocol.Type.PING) } } }
@@ -710,7 +717,7 @@ object BridgeClient {
                     session.outgoing.isClosedForSend -> "The connection to the computer dropped."
                     now - lastFrameAt > SILENCE_TIMEOUT_MS -> "The computer stopped answering."
                     probe != 0L && lastFrameAt < probe && now - probe > PROBE_TIMEOUT_MS ->
-                        "The network changed and the computer stopped answering."
+                        "The computer stopped answering."
                     else -> null
                 }
                 if (lost != null) {

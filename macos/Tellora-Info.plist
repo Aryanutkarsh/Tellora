@@ -4,6 +4,11 @@
      "Send to Phone" in Finder: Services menu, Open With, and Dock-icon drops. -->
 <plist version="1.0">
 <dict>
+	<!-- The Bonjour service the Mac announces so the phone can find it. -->
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_tellora._tcp</string>
+	</array>
 	<!-- tellora-mac://… : debug commands for testing remote control, only when
 	     "defaults write com.tellora.mac DebugURLs -bool YES" is set. -->
 	<key>CFBundleURLTypes</key>

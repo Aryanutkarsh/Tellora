@@ -13,6 +13,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.joinAll
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.selects.select
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
 import kotlinx.coroutines.withContext
@@ -25,7 +26,8 @@ import java.net.Socket
 
 /**
  * Finds the computer on the phone's local networks (Wi-Fi or the phone's
- * hotspot).
+ * hotspot): by its Bonjour announcement ([MacBrowser]) or, failing that,
+ * by looking.
  *
  * The phone can open connections to hotspot clients, but the hotspot
  * firewall blocks clients from connecting to the phone, so the phone looks
@@ -69,6 +71,24 @@ object MacLocator {
         expectedId: String?,
         useMemory: Boolean = true,
         events: NetworkEvents = NetworkEvents.NONE,
+    ): String? = coroutineScope {
+        // Whichever is first: the computer's own announcement (MacBrowser),
+        // or the remembered addresses and the scan.
+        val announced = async { MacBrowser.awaitReachable(expectedId) { wrongHosts.isWrong(it, expectedId) } }
+        val searched = async { search(lastKnownHost, expectedId, useMemory, events) }
+        val host = select {
+            announced.onAwait { it }
+            searched.onAwait { it }
+        }
+        coroutineContext.cancelChildren()
+        host
+    }
+
+    private suspend fun search(
+        lastKnownHost: String?,
+        expectedId: String?,
+        useMemory: Boolean,
+        events: NetworkEvents,
     ): String? = withContext(Dispatchers.IO) {
         quickPass(lastKnownHost, expectedId, useMemory)?.let { return@withContext it }
         if (events.justChanged()) {

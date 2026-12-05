@@ -7,6 +7,8 @@ nonisolated enum ProtocolInfo {
     static let port: UInt16 = 8765
     /// The phone connects to ws://<mac-address>:8765/tellora.
     static let path = "/tellora"
+    /// The Bonjour service the Mac announces; the phone browses for it.
+    static let bonjourType = "_tellora._tcp"
 }
 
 /// Message types defined in protocol v1. Unknown types are still decoded
