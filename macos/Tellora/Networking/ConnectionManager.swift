@@ -21,7 +21,12 @@ final class ConnectionManager {
 
     // MARK: Observed state
 
-    private(set) var state: ConnectionState = .idle
+    private(set) var state: ConnectionState = .idle {
+        didSet { if oldValue != state { checkNetworkMatch() } }
+    }
+    /// True when no phone is connected and this Mac is on none of the
+    /// networks the phone was last on (its Wi-Fi or its hotspot).
+    private(set) var networkMismatch = false
     /// True between start() and stop().
     private(set) var isRunning = false
     /// The authenticated phone's `hello`, present while connected.
@@ -50,6 +55,11 @@ final class ConnectionManager {
     /// How often the heartbeat checks for a missing answer.
     private let heartbeatTick: Duration = .seconds(1)
     private let listenerRetryDelay: TimeInterval = 5
+    /// After the Mac's network changes, the phone must answer within this.
+    private let networkChangeTimeout: TimeInterval = 5
+    /// How long a mismatch must last before the Mac says so: the phone may
+    /// be joining the same network, or its hotspot may have a new range.
+    private let mismatchDelay: Duration = .seconds(20)
 
     // MARK: Private
 
@@ -78,6 +88,11 @@ final class ConnectionManager {
     /// Every open session, including ones not yet authenticated.
     @ObservationIgnored private var sessions: [ObjectIdentifier: Session] = [:]
     @ObservationIgnored private let log = Logger(subsystem: "com.tellora.mac", category: "connection")
+    @ObservationIgnored private let networkWatch = NetworkWatch()
+    @ObservationIgnored private var mismatchTask: Task<Void, Never>?
+    /// The phone's local networks ("10.38.84.0/24"), from its last `device_status`.
+    @ObservationIgnored private var phoneNetworks: [String] =
+        UserDefaults.standard.stringArray(forKey: "phoneNetworks") ?? []
     /// When the network delivered the message being handled ([MonoClock]); for latency measurement.
     @ObservationIgnored private(set) var lastReceivedAt = 0.0
 
@@ -113,6 +128,8 @@ final class ConnectionManager {
     func start() {
         guard !isRunning else { return }
         isRunning = true
+        networkWatch.onChange = { [weak self] in self?.networkChanged() }
+        networkWatch.start()
         startListener()
     }
 
@@ -530,6 +547,10 @@ final class ConnectionManager {
         case .other(let header, let raw):
             if header.type == "device_status" {
                 phoneStatus = try? MessageCodec.payload(DeviceStatusPayload.self, from: raw)
+                if let networks = phoneStatus?.localNetworks, !networks.isEmpty, networks != phoneNetworks {
+                    phoneNetworks = networks
+                    UserDefaults.standard.set(networks, forKey: "phoneNetworks")
+                }
                 notifications.phoneStatusChanged(phoneStatus, phoneName: phone?.deviceName ?? "Your phone")
             } else if header.type == FindPhoneMessage.state {
                 phoneRinging = (try? MessageCodec.payload(FindPhoneStatePayload.self, from: raw))?.ringing ?? false
@@ -567,6 +588,50 @@ final class ConnectionManager {
             // Not awaited, see above. A failed send ends the session through the receive loop.
             Task { try? await self.sendSealed(.ping, EmptyPayload(), to: session) }
         }
+    }
+
+    // MARK: - Network changes
+
+    private func networkChanged() {
+        // The Mac joined or left a network: the connection may be dead
+        // without either side being told. Check now instead of at the next
+        // heartbeat; the heartbeat ends the session if nothing comes back.
+        if let session = current, session.channel != nil {
+            let deadline = Date.now.addingTimeInterval(networkChangeTimeout - pongTimeout)
+            session.awaitingPongSince = min(session.awaitingPongSince ?? deadline, deadline)
+            Task { try? await self.sendSealed(.ping, EmptyPayload(), to: session) }
+        }
+        checkNetworkMatch()
+    }
+
+    /// Updates [networkMismatch], after [mismatchDelay] when it becomes true.
+    private func checkNetworkMatch() {
+        mismatchTask?.cancel()
+        mismatchTask = nil
+        guard isMismatched() else {
+            networkMismatch = false
+            return
+        }
+        guard !networkMismatch else { return }
+        mismatchTask = Task { [weak self] in
+            try? await Task.sleep(for: self?.mismatchDelay ?? .seconds(20))
+            guard let self, !Task.isCancelled, self.isMismatched() else { return }
+            self.networkMismatch = true
+            self.record("The phone isn't on this Mac's network.")
+            self.log.notice("The phone isn't on this Mac's network")
+            self.notifications.showBanner(
+                title: "Your phone isn't on this Mac's Wi-Fi",
+                body: "Join the same Wi-Fi as the phone, or the phone's hotspot."
+            )
+        }
+    }
+
+    private func isMismatched() -> Bool {
+        guard isRunning, current == nil, !state.isConnected, !phoneNetworks.isEmpty else { return false }
+        let mine = NetworkWatch.localAddresses()
+        // No network at all is a different problem; the Wi-Fi icon shows it.
+        guard !mine.isEmpty else { return false }
+        return !mine.contains { address in phoneNetworks.contains { NetworkWatch.contains($0, address) } }
     }
 
     // MARK: - Sending

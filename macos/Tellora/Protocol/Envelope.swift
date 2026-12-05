@@ -109,6 +109,9 @@ nonisolated struct DeviceStatusPayload: Codable, Sendable, Equatable {
     var plugged: Bool? = nil
     /// "5G", "4G", "3G", "Wi-Fi"… or nil if unknown.
     let network: String?
+    /// The phone's local networks: its Wi-Fi and its hotspot ("10.38.84.0/24").
+    /// Missing from phones before 2.1.5.
+    var localNetworks: [String]? = nil
 }
 
 extension DeviceStatusPayload {

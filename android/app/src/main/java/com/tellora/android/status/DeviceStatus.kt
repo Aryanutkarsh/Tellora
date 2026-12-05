@@ -10,17 +10,32 @@ import android.content.pm.PackageManager
 import android.os.BatteryManager
 import android.telephony.TelephonyManager
 import androidx.core.content.ContextCompat
+import android.os.Handler
+import android.os.Looper
 import com.tellora.android.networking.BridgeClient
+import com.tellora.android.networking.MacLocator
+import org.json.JSONArray
 import org.json.JSONObject
 
-/** Reports the phone's battery and mobile network to the Mac (`device_status`). */
+/**
+ * Reports the phone's battery, mobile network and local networks (Wi-Fi
+ * and hotspot address ranges, so the Mac can say when it's on a different
+ * one) to the Mac (`device_status`).
+ */
 object DeviceStatus {
 
     const val TYPE = "device_status"
 
     private lateinit var app: Context
     private var receiver: BroadcastReceiver? = null
-    private data class Status(val battery: Int, val charging: Boolean, val plugged: Boolean, val network: String?)
+    private data class Status(
+        val battery: Int,
+        val charging: Boolean,
+        val plugged: Boolean,
+        val network: String?,
+        val localNetworks: List<String>,
+    )
+    private val main = Handler(Looper.getMainLooper())
 
     private var lastSent: Status? = null
     /** The latest ACTION_BATTERY_CHANGED, which is current the moment a charger goes in or out. */
@@ -59,6 +74,17 @@ object DeviceStatus {
             .put("charging", now.charging)
             .put("plugged", now.plugged)
             .put("network", now.network ?: JSONObject.NULL)
+            .put("localNetworks", JSONArray(now.localNetworks))
+    }
+
+    /**
+     * The phone's networks changed: send the new ranges. Checked again a
+     * little later, since a hotspot or Wi-Fi gets its address after the event.
+     */
+    fun networksChanged() {
+        if (!::app.isInitialized) return
+        main.post { sendIfChanged() }
+        main.postDelayed({ sendIfChanged() }, 3_000)
     }
 
     private fun sendIfChanged() {
@@ -80,7 +106,8 @@ object DeviceStatus {
         // "Charging" means power is going into the battery; plugged in at full or
         // with battery protection is "not charging".
         val charging = if (status >= 0) status == BatteryManager.BATTERY_STATUS_CHARGING else manager.isCharging
-        return Status(level.coerceIn(0, 100), charging, plugged, networkType())
+        val local = MacLocator.localSubnets().map { it.subnet.key }.distinct().sorted()
+        return Status(level.coerceIn(0, 100), charging, plugged, networkType(), local)
     }
 
     @SuppressLint("MissingPermission")

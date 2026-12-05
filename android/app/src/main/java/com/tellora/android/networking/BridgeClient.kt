@@ -350,6 +350,7 @@ object BridgeClient {
 
     /** A network went away: check the connection now. */
     private fun networkDown(why: String) {
+        DeviceStatus.networksChanged()
         val s = scope ?: return
         s.launch {
             Log.i(TAG, "Network change ($why): checking the connection")
@@ -363,6 +364,7 @@ object BridgeClient {
      * the connection or retry now.
      */
     private fun networkUp(why: String, ready: () -> String?) {
+        DeviceStatus.networksChanged()
         val s = scope ?: return
         lastNetworkEventAt = SystemClock.elapsedRealtime()
         s.launch {

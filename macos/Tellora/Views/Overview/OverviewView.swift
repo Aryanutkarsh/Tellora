@@ -171,9 +171,11 @@ private struct PhoneCard: View {
         case .handshaking:
             return "Connecting…"
         case .waitingForPhone, .starting:
-            return connection.pairing.devices.isEmpty
-                ? "No phone paired yet. Pair one in Devices."
-                : "Waiting for the phone. Open Tellora on it and join the same network."
+            if connection.pairing.devices.isEmpty { return "No phone paired yet. Pair one in Devices." }
+            if connection.networkMismatch {
+                return "Your phone isn't on this Mac's Wi-Fi. Join the same Wi-Fi as the phone, or the phone's hotspot."
+            }
+            return "Waiting for the phone. Open Tellora on it and join the same network."
         case .failed(let reason, _):
             return reason
         case .idle:

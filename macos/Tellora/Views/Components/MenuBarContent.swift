@@ -35,6 +35,14 @@ struct MenuBarContent: View {
                 }
             }
 
+            if connection.networkMismatch {
+                Label("Your phone isn't on this Mac's Wi-Fi. Join the same Wi-Fi as the phone, or its hotspot.",
+                      systemImage: "wifi.exclamationmark")
+                    .font(.caption)
+                    .foregroundStyle(.orange)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
             if connection.state.isConnected {
                 Divider()
                 let count = connection.notifications.items.count

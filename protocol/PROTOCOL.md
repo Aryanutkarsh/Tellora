@@ -244,7 +244,7 @@ Empty payload. `re` must be the `ping`'s `id`.
 
 | Type | Direction | Payload |
 |---|---|---|
-| `device_status` | phone → Mac | `{"battery": 0–100, "charging": bool, "plugged": bool, "network": "5G" \| "4G" \| "3G" \| "2G" \| "Wi-Fi calling" \| null}` |
+| `device_status` | phone → Mac | `{"battery": 0–100, "charging": bool, "plugged": bool, "network": "5G" \| "4G" \| "3G" \| "2G" \| "Wi-Fi calling" \| null, "localNetworks": ["10.38.84.0/24", …]}` |
 
 Sent right after authentication and whenever any value changes (the phone
 listens to `ACTION_BATTERY_CHANGED` and charger connect/disconnect).
@@ -252,6 +252,15 @@ listens to `ACTION_BATTERY_CHANGED` and charger connect/disconnect).
 connected, which can be true while `charging` is false (full, or battery
 protection). `network` needs `READ_PHONE_STATE`
 and is null without it.
+
+`localNetworks` (phone 2.1.5+) lists the phone's Wi-Fi and hotspot address
+ranges; it is re-sent when they change. The Mac keeps the last list, and when
+no phone is connected and none of its own addresses is in any of them for
+20 s, it says the phone isn't on its Wi-Fi. Ranges, not Wi-Fi names: reading
+names needs Location permission on both devices.
+
+When the Mac's own network changes while connected, it pings the phone at
+once; no frame within 5 s ends the session.
 
 ## Find my phone (sealed)
 
