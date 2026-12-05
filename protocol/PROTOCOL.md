@@ -175,6 +175,16 @@ Phone (client)                         Mac (server)
   computer the phone listens for that announcement and, at the same time,
   tries remembered addresses and scans its local subnets; whichever finds
   the paired Mac first wins. The scan covers networks that block multicast.
+- **USB mode.** While a phone with USB debugging allowed is plugged into the
+  Mac, the Mac runs `adb reverse tcp:8765 tcp:8765` (it watches USB for an
+  interface with class 0xFF, subclass 0x42, protocol 1, and runs adb only
+  then). The phone tries `127.0.0.1:8765` before anything else; the session
+  is the same protocol, just over the cable. Connected over Wi-Fi, the phone
+  checks for the cable every 3 s and moves to it, but not during a file
+  transfer or screen sharing. Unplugging closes the cable connection and the
+  phone goes back to Wi-Fi or the hotspot as usual. If the cable answers but
+  the session fails, the phone ignores the cable for 30 s. Wi-Fi discovery
+  and the listener are unchanged.
 - On failure the phone retries with backoff: 1, 2, 4, 8, then every 15 s,
   searching for the Mac each time. The Mac keeps listening.
 

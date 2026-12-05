@@ -162,7 +162,7 @@ private struct PhoneCard: View {
     private var statusLine: String {
         switch connection.state {
         case .connected:
-            var parts = ["Connected", "encrypted"]
+            var parts = ["Connected", connection.state.isUSB ? "USB cable" : "Wi-Fi", "encrypted"]
             if let model = connection.phone?.model { parts.insert(model, at: 0) }
             if let since = connection.connectedSince {
                 parts.append("since \(since.formatted(date: .omitted, time: .shortened))")

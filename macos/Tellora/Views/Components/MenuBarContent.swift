@@ -20,6 +20,10 @@ struct MenuBarContent: View {
                     HStack(spacing: 6) {
                         ConnectionDot(state: connection.state)
                         Text(connection.state.title)
+                        if connection.state.isUSB {
+                            Image(systemName: "cable.connector")
+                                .help("Connected over the USB cable")
+                        }
                         if let status = connection.phoneStatus {
                             Text("·")
                             BatteryLabel(status: status)

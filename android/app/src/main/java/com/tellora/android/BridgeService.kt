@@ -15,6 +15,7 @@ import com.tellora.android.status.DeviceStatus
 import android.net.Uri
 import androidx.core.content.IntentCompat
 import com.tellora.android.networking.BridgeClient
+import com.tellora.android.networking.MacLocator
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,8 +59,10 @@ class BridgeService : Service() {
             BridgeClient.state.combine(ScreenMirror.active) { state, mirroring -> state to mirroring }.collect { (state, mirroring) ->
                 if (state !is BridgeClient.State.Connected && mirroring) ScreenMirror.stop(reportToMac = false)
                 val text = when (state) {
-                    is BridgeClient.State.Connected -> "Connected to ${state.macName}"
-                    is BridgeClient.State.Connecting -> "Connecting to ${state.host}…"
+                    is BridgeClient.State.Connected ->
+                        "Connected to ${state.macName}" + if (MacLocator.isUsb(state.host)) " over USB" else ""
+                    is BridgeClient.State.Connecting ->
+                        if (MacLocator.isUsb(state.host)) "Connecting over USB…" else "Connecting to ${state.host}…"
                     BridgeClient.State.Searching -> "Looking for your computer"
                     is BridgeClient.State.Reconnecting -> "Reconnecting to your computer…"
                     is BridgeClient.State.NotPaired -> "Not paired. Open the app to pair with your computer."

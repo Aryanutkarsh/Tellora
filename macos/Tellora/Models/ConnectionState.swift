@@ -16,6 +16,12 @@ enum ConnectionState: Equatable {
     /// The server couldn't start; it tries again at `retryAt`.
     case failed(reason: String, retryAt: Date)
 
+    /// Connected over the USB cable (`adb reverse` arrives from this Mac itself).
+    var isUSB: Bool {
+        guard case .connected(let host) = self else { return false }
+        return ["127.0.0.1", "::1", "localhost"].contains(host)
+    }
+
     var isConnected: Bool {
         if case .connected = self { return true }
         return false

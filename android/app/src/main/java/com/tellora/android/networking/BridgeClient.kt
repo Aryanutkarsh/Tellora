@@ -46,6 +46,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -504,6 +505,8 @@ object BridgeClient {
                     continue
                 } catch (e: Exception) {
                     Log.w(TAG, "Session with $host failed: $e")
+                    // The cable answered but didn't lead to the Mac: use Wi-Fi for now.
+                    if (MacLocator.isUsb(host)) MacLocator.usbFailed()
                     e.message ?: e.javaClass.simpleName
                 }
             }
@@ -652,9 +655,15 @@ object BridgeClient {
                             PairingStore.completePairing(offer, macName)
                             Log.i(TAG, "Paired with $macName")
                         }
-                        val networkKey = MacLocator.networkKeyFor(host)
-                        PairingStore.updateMac(macName, host, networkKey)
-                        if (networkKey != null) Log.i(TAG, "Remembered $host for $networkKey")
+                        if (MacLocator.isUsb(host)) {
+                            // Keep the Wi-Fi address: it's what to try once the cable is out.
+                            PairingStore.updateMac(macName, PairingStore.paired.value?.lastHost ?: host, null)
+                            Log.i(TAG, "Connected over the USB cable")
+                        } else {
+                            val networkKey = MacLocator.networkKeyFor(host)
+                            PairingStore.updateMac(macName, host, networkKey)
+                            if (networkKey != null) Log.i(TAG, "Remembered $host for $networkKey")
+                        }
 
                         // Start in sync: drop anything queued for an earlier
                         // connection, send the current notifications, then
@@ -728,8 +737,28 @@ object BridgeClient {
                 }
             }
         }
+        // USB mode: when the cable is plugged in while connected over Wi-Fi,
+        // move to the cable, but only between transfers and screen sharing.
+        val usbSwitch = if (MacLocator.isUsb(host)) null else launch(Dispatchers.IO) {
+            while (true) {
+                delay(3_000)
+                if (!connected) continue
+                val busy = ScreenMirror.active.value || FileTransfers.transfers.value.any {
+                    it.status is FileTransfers.Status.Preparing ||
+                        it.status is FileTransfers.Status.Transferring ||
+                        it.status is FileTransfers.Status.Verifying
+                }
+                if (!busy && MacLocator.usbAvailable()) {
+                    Log.i(TAG, "USB cable available: moving the connection to it")
+                    lost = "Switching to the USB cable."
+                    socket.cancel()
+                    break
+                }
+            }
+        }
         socket.join()
         watchdog.cancel()
+        usbSwitch?.cancel()
         }
         } finally {
             if (activeSession != null) {

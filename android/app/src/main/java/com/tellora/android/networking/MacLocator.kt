@@ -43,6 +43,29 @@ object MacLocator {
     /** Timeout for each remembered address, tried before any scan. */
     private const val REMEMBERED_TIMEOUT_MS = 1_200
 
+    /**
+     * USB mode: with the cable in and USB debugging allowed, the Mac runs
+     * `adb reverse`, so Tellora's port on the phone itself leads to the Mac.
+     */
+    const val USB_HOST = "127.0.0.1"
+
+    /** How long to stop trying the cable after it failed to reach the Mac. */
+    private const val USB_RETRY_AFTER_MS = 30_000L
+
+    @Volatile private var usbFailedAt = 0L
+
+    fun isUsb(host: String): Boolean = host == USB_HOST
+
+    /** The cable answered but the Mac didn't: use Wi-Fi for a while. */
+    fun usbFailed() {
+        usbFailedAt = SystemClock.elapsedRealtime()
+    }
+
+    /** True if the Mac is reachable over the USB cable (blocking, quick). */
+    fun usbAvailable(): Boolean =
+        (usbFailedAt == 0L || SystemClock.elapsedRealtime() - usbFailedAt > USB_RETRY_AFTER_MS) &&
+            isPortOpen(USB_HOST, 300)
+
     /** Hosts where another Tellora computer answered recently. */
     val wrongHosts = WrongHosts(clock = { SystemClock.elapsedRealtime() })
 
@@ -72,6 +95,11 @@ object MacLocator {
         useMemory: Boolean = true,
         events: NetworkEvents = NetworkEvents.NONE,
     ): String? = coroutineScope {
+        // The cable first: it needs no shared network.
+        if (withContext(Dispatchers.IO) { usbAvailable() }) {
+            Log.i(TAG, "Found the computer over the USB cable")
+            return@coroutineScope USB_HOST
+        }
         // Whichever is first: the computer's own announcement (MacBrowser),
         // or the remembered addresses and the scan.
         val announced = async { MacBrowser.awaitReachable(expectedId) { wrongHosts.isWrong(it, expectedId) } }

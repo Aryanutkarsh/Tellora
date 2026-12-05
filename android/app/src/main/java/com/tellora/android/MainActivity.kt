@@ -38,6 +38,7 @@ import com.tellora.android.files.FileTransfers
 import com.tellora.android.findphone.FindPhone
 import com.tellora.android.files.FileTransfers.isFinished
 import com.tellora.android.networking.BridgeClient
+import com.tellora.android.networking.MacLocator
 import com.tellora.android.networking.Protocol
 import com.tellora.android.pairing.PairedMac
 import com.tellora.android.pairing.PairingOffer
@@ -202,7 +203,8 @@ private fun ConnectionCard(bridge: BridgeClient.State, paired: PairedMac?) {
         BridgeClient.State.Stopped -> "Stopped" to NB.Muted
     }
     val detail = when (bridge) {
-        is BridgeClient.State.Connected -> "${bridge.macName}\nEncrypted · ${bridge.host}"
+        is BridgeClient.State.Connected ->
+            "${bridge.macName}\nEncrypted · ${if (MacLocator.isUsb(bridge.host)) "USB cable" else bridge.host}"
         is BridgeClient.State.Waiting -> listOfNotNull(paired?.name, bridge.reason).joinToString("\n")
         is BridgeClient.State.Reconnecting -> listOfNotNull(paired?.name, bridge.reason).joinToString("\n")
         is BridgeClient.State.NotPaired -> bridge.reason ?: "Pair once and it reconnects by itself."

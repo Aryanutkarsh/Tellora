@@ -46,6 +46,7 @@ final class ConnectionManager {
     let files: FileTransferService
     let mirror = MirrorService()
     let remote = RemoteControlService()
+    let usb = USBLink()
 
     // MARK: Timing
 
@@ -130,6 +131,7 @@ final class ConnectionManager {
         isRunning = true
         networkWatch.onChange = { [weak self] in self?.networkChanged() }
         networkWatch.start()
+        usb.start()
         startListener()
     }
 
