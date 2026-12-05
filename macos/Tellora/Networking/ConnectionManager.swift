@@ -606,16 +606,20 @@ final class ConnectionManager {
 
     /// Updates [networkMismatch], after [mismatchDelay] when it becomes true.
     private func checkNetworkMatch() {
-        mismatchTask?.cancel()
-        mismatchTask = nil
         guard isMismatched() else {
+            mismatchTask?.cancel()
+            mismatchTask = nil
             networkMismatch = false
             return
         }
-        guard !networkMismatch else { return }
+        // Already shown, or already counting down: further network events
+        // (an IPv6 address arriving, say) mustn't restart the countdown.
+        guard !networkMismatch, mismatchTask == nil else { return }
         mismatchTask = Task { [weak self] in
             try? await Task.sleep(for: self?.mismatchDelay ?? .seconds(20))
-            guard let self, !Task.isCancelled, self.isMismatched() else { return }
+            guard let self, !Task.isCancelled else { return }
+            self.mismatchTask = nil
+            guard self.isMismatched() else { return }
             self.networkMismatch = true
             self.record("The phone isn't on this Mac's network.")
             self.log.notice("The phone isn't on this Mac's network")
