@@ -772,7 +772,7 @@ object BridgeClient {
                         it.status is FileTransfers.Status.Transferring ||
                         it.status is FileTransfers.Status.Verifying
                 }
-                if (!busy && MacLocator.usbAvailable()) {
+                if (!busy && MacLocator.usbAvailable() && cableLeadsTo(expectedMacId)) {
                     Log.i(TAG, "USB cable available: moving the connection to it")
                     lost = "Switching to the USB cable."
                     socket.cancel()
@@ -796,6 +796,34 @@ object BridgeClient {
         if (silent) throw Unresponsive(host)
         lost?.let { throw ConnectionLost(it) }
         return connected
+    }
+
+    /**
+     * True if the cable leads to the computer [expectedId]: opens a connection
+     * over it, reads the computer's `hello` and closes, sending nothing. Checked
+     * before leaving a working Wi-Fi connection, so a cable that leads nowhere
+     * useful (Tellora closed, another computer, a port that never answers)
+     * doesn't break it. On failure the cable is left alone for a while.
+     */
+    private suspend fun cableLeadsTo(expectedId: String?): Boolean {
+        val id = withTimeoutOrNull(3_000) {
+            runCatching {
+                var seen: String? = null
+                http.webSocket(host = MacLocator.USB_HOST, port = NetworkConfig.PORT, path = NetworkConfig.SERVER_PATH) {
+                    val first = incoming.receive() as? Frame.Text
+                    val message = first?.let { Protocol.decode(it.readText()) }
+                    if (message?.type == Protocol.Type.HELLO) seen = message.payload.optString("deviceId")
+                    close(CloseReason(CloseReason.Codes.NORMAL, "Checking the cable"))
+                }
+                seen
+            }.getOrNull()
+        }
+        val ok = id != null && (expectedId == null || id == expectedId)
+        if (!ok) {
+            Log.i(TAG, "The USB cable doesn't lead to the computer; staying on Wi-Fi")
+            MacLocator.usbFailed()
+        }
+        return ok
     }
 
     private suspend fun DefaultClientWebSocketSession.handleAuthenticated(

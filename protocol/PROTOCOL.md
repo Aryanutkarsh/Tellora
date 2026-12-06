@@ -181,10 +181,17 @@ Phone (client)                         Mac (server)
   then). The phone tries `127.0.0.1:8765` before anything else; the session
   is the same protocol, just over the cable. Connected over Wi-Fi, the phone
   checks for the cable every 3 s and moves to it, but not during a file
-  transfer or screen sharing. Unplugging closes the cable connection and the
+  transfer or screen sharing, and only after reading the computer's `hello`
+  over the cable (sending nothing) and finding the paired Mac's id; if
+  that check fails it stays on Wi-Fi and leaves the cable alone for 30 s. Unplugging closes the cable connection and the
   phone goes back to Wi-Fi or the hotspot as usual. If the cable answers but
   the session fails, the phone ignores the cable for 30 s. Wi-Fi discovery
   and the listener are unchanged.
+- **Hello deadline.** The computer's `hello` must arrive within **8 s** of
+  the phone starting to connect (TCP, the WebSocket upgrade and the hello
+  together). An address that takes the connection but misses this is
+  skipped for **1 min** and the search goes on at once. An address whose
+  `hello` names a different computer is skipped for **10 min**.
 - On failure the phone retries with backoff: 1, 2, 4, 8, then every 15 s,
   searching for the Mac each time. The Mac keeps listening.
 
