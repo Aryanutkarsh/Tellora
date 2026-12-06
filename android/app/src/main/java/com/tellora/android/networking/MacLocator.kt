@@ -75,6 +75,12 @@ object MacLocator {
         Log.i(TAG, "Skipping $host for ${WrongHosts.DEFAULT_TTL_MS / 60_000} min: a different computer answered there")
     }
 
+    /** [host] accepted a connection but never said hello: skip it for a minute. */
+    fun markSilent(host: String) {
+        wrongHosts.markSilent(host)
+        Log.i(TAG, "Skipping $host for ${WrongHosts.SILENT_TTL_MS / 1000} s: it didn't answer")
+    }
+
     /**
      * Finds a host with the Tellora port open, skipping addresses where a
      * computer other than [expectedId] answered recently.

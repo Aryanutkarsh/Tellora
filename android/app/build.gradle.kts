@@ -13,8 +13,8 @@ android {
         applicationId = "com.tellora.android"
         minSdk = 29
         targetSdk = 37
-        versionCode = 26
-        versionName = "2.1.7"
+        versionCode = 27
+        versionName = "2.1.8"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

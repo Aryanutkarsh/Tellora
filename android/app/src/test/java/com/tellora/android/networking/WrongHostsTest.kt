@@ -60,4 +60,21 @@ class WrongHostsTest {
         hosts.clear()
         assertFalse(hosts.isWrong("h", "mac-a"))
     }
+
+    @Test
+    fun silentHostIsSkippedWhateverTheComputerSought() {
+        hosts.markSilent("10.104.219.115", forMs = 60_000L)
+        assertTrue(hosts.isWrong("10.104.219.115", "mac-a"))
+        assertTrue(hosts.isWrong("10.104.219.115", null))
+        assertFalse(hosts.isWrong("10.104.218.184", "mac-a"))
+    }
+
+    @Test
+    fun silentHostIsTriedAgainAfterAMinute() {
+        hosts.markSilent("10.104.219.115", forMs = 60_000L)
+        now += 59_999L
+        assertTrue(hosts.isWrong("10.104.219.115", "mac-a"))
+        now += 1
+        assertFalse(hosts.isWrong("10.104.219.115", "mac-a"))
+    }
 }

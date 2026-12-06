@@ -174,6 +174,10 @@ object BridgeClient {
     private class WrongComputer(val host: String, val seenId: String) :
         Exception("A different computer answered at $host.")
 
+    /** [host] accepted the connection but its `hello` never came. */
+    private class Unresponsive(val host: String) :
+        Exception("The computer at $host didn't answer.")
+
     /** The server said the pairing is gone or the code is unusable. */
     private class PairingRejected(val code: String, message: String) : Exception(message)
 
@@ -483,6 +487,11 @@ object BridgeClient {
                     // Not a failure: skip that address and look again now.
                     MacLocator.markWrongComputer(e.host, e.seenId)
                     continue
+                } catch (e: Unresponsive) {
+                    // Something there took the connection but never answered
+                    // (often another computer, asleep): skip it, look again now.
+                    if (MacLocator.isUsb(e.host)) MacLocator.usbFailed() else MacLocator.markSilent(e.host)
+                    continue
                 } catch (e: ConnectionLost) {
                     // It was working: look again straight away.
                     Log.w(TAG, "Connection lost: ${e.message}")
@@ -551,6 +560,9 @@ object BridgeClient {
         Log.i(TAG, "Connecting to ws://$host:${NetworkConfig.PORT}${NetworkConfig.SERVER_PATH} (${if (pairingMode) "pairing" else "reconnect"})")
 
         var lost: String? = null
+        /** The computer's hello arrived (the connection opened and it answered). */
+        var helloSeen = false
+        var silent = false
         try {
         coroutineScope {
         val socket = launch {
@@ -613,6 +625,7 @@ object BridgeClient {
                 when (message.type) {
                     Protocol.Type.HELLO -> {
                         if (macNonce != null) throw IllegalStateException("The computer said hello twice.")
+                        helloSeen = true
                         val macId = message.payload.optString("deviceId")
                         if (expectedMacId != null && macId != expectedMacId) {
                             Log.w(TAG, "Rejected $host: a different computer answered (id ${macId.take(8)}…); " +
@@ -709,6 +722,17 @@ object BridgeClient {
         }
         }
 
+        // Counts from the start, not from when the WebSocket opens: something
+        // can accept the connection and never finish opening it, and nothing
+        // else would end that wait.
+        val helloDeadline = launch {
+            delay(HANDSHAKE_TIMEOUT_MS)
+            if (!helloSeen) {
+                Log.w(TAG, "$host took the connection but didn't say hello in ${HANDSHAKE_TIMEOUT_MS / 1000}s")
+                silent = true
+                socket.cancel()
+            }
+        }
         // Ends the connection when the Mac has gone quiet (see Liveness).
         val watchdog = launch {
             while (true) {
@@ -757,6 +781,7 @@ object BridgeClient {
             }
         }
         socket.join()
+        helloDeadline.cancel()
         watchdog.cancel()
         usbSwitch?.cancel()
         }
@@ -768,6 +793,7 @@ object BridgeClient {
             }
             probeSentAt = 0L
         }
+        if (silent) throw Unresponsive(host)
         lost?.let { throw ConnectionLost(it) }
         return connected
     }
