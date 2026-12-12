@@ -24,8 +24,9 @@ import java.io.ByteArrayOutputStream
 import java.util.UUID
 
 /**
- * Watches cellular calls and reports them to the Mac; answers, declines
- * and ends calls on the Mac's request.
+ * Watches cellular (SIM) calls and reports them to the Mac; answers, declines
+ * and ends calls on the Mac's request. Calls made through apps such as
+ * WhatsApp are left alone (see [isSimCall]).
  *
  * Uses the phone-state broadcast (state + number with READ_CALL_LOG) and
  * TelecomManager.acceptRingingCall/endCall (ANSWER_PHONE_CALLS). Both are
@@ -119,6 +120,15 @@ object CallMonitor {
         lastState = state
         Log.i(TAG, "Phone state: $state")
 
+        // Calls from apps (WhatsApp, Telegram, Meet…) that register with Android's
+        // call system change the phone state too, but they have no phone number
+        // and can't be answered from here, and the app usually has its own Mac
+        // app showing the call. Only SIM calls go to the Mac.
+        if (state != TelephonyManager.EXTRA_STATE_IDLE && current == null && number == null && !isSimCall()) {
+            Log.i(TAG, "Not a SIM call (an app's call); not reporting it")
+            return
+        }
+
         when (state) {
             TelephonyManager.EXTRA_STATE_RINGING -> {
                 declinedByUser = false
@@ -161,6 +171,14 @@ object CallMonitor {
                 }.start()
             }
         }
+    }
+
+    /** True while Android has a SIM (cellular) call ringing or in progress, not just an app's call. */
+    @SuppressLint("MissingPermission")
+    private fun isSimCall(): Boolean = try {
+        appContext.getSystemService(TelecomManager::class.java).isInManagedCall
+    } catch (e: SecurityException) {
+        true   // can't tell: report it, as before
     }
 
     private fun report(call: Call? = current) {
