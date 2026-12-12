@@ -19,4 +19,3 @@ windows/.gradle/
 windows/.kotlin/
 website/downloads/*
 !website/downloads/.gitkeep
-website/node_modules/
