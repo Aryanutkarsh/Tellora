@@ -7,15 +7,10 @@ phone's hotspot. Nothing goes through the internet or a cloud service.
 
 **You need**
 - An Android phone running Android 10 or newer
-- A Mac running **macOS 14 (Sonoma) or newer**. Check under  → About This Mac.
-  Tellora does **not** run on macOS 13 (Ventura) or 12 (Monterey).
-  If your Mac is older, see if it can update (System Settings → General →
-  Software Update). These Macs can run Sonoma or newer:
-  - MacBook Air 2018 or later
-  - MacBook Pro 2018 or later
-  - Mac mini 2018 or later
-  - iMac 2019 or later, iMac Pro (2017)
-  - Mac Pro 2019 or later, Mac Studio (all)
+- A Mac with **Apple silicon** (M1 or later) running **macOS 14 (Sonoma) or
+  newer**. Check under  → About This Mac: "Chip" should say Apple M1, M2,
+  M3 or later. Tellora doesn't run on Intel Macs, or on macOS 13 (Ventura)
+  or older.
 - Both on the **same Wi-Fi**, or the Mac joined to the **phone's hotspot**
 
 You should have two files:

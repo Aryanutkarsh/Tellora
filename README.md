@@ -70,7 +70,7 @@ transfer from first principles.
 ## Requirements
 
 - An Android phone with **Android 10** or newer.
-- A Mac with **macOS 14 Sonoma** or newer.
+- A Mac with **Apple silicon** (M1 or later) and **macOS 14 Sonoma** or newer. Intel Macs aren't supported.
 - Both on the same Wi-Fi, the Mac on the phone's hotspot, or a USB cable with
   USB debugging on.
 - Remote control and desktop mode need USB debugging (Settings → Developer
