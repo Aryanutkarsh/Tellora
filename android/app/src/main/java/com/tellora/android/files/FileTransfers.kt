@@ -12,6 +12,7 @@ import android.provider.MediaStore
 import android.provider.OpenableColumns
 import android.util.Log
 import com.tellora.android.networking.BridgeClient
+import com.tellora.android.update.AppUpdate
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
@@ -38,7 +39,8 @@ import java.util.concurrent.ConcurrentHashMap
  * transfer"). Mirrors the Mac's FileTransferService: offer → accept(offset)
  * → binary chunks with a 4 MB window → complete(sha256) → done. Interrupted
  * transfers resume after reconnecting. Received files go to
- * Download/Tellora through MediaStore (no storage permission needed).
+ * Download/Tellora through MediaStore (no storage permission needed), except
+ * a Tellora update (`"purpose": "app_update"`), which goes to [AppUpdate].
  */
 object FileTransfers {
 
@@ -79,6 +81,8 @@ object FileTransfers {
         val status: Status,
         /** Outgoing: the source. Incoming: the saved file. */
         val uri: Uri? = null,
+        /** Incoming: [AppUpdate.PURPOSE] for a Tellora update, else null. */
+        val purpose: String? = null,
     ) {
         val fraction: Float get() = if (size > 0) transferred.toFloat() / size else 0f
     }
@@ -293,9 +297,11 @@ object FileTransfers {
         if (find(id) != null) {
             update(id) { it.copy(status = Status.Transferring, transferred = have) }
         } else {
+            val purpose = offer.optString("purpose").takeIf { it.isNotEmpty() }
             _transfers.update {
                 listOf(Transfer(id, false, offer.optString("name", "file"), offer.optLong("size"),
-                    offer.optString("mimeType", "application/octet-stream"), have, Status.Transferring)) + it
+                    offer.optString("mimeType", "application/octet-stream"), have, Status.Transferring,
+                    purpose = purpose)) + it
             }
         }
         Log.i(TAG, "Receiving ${offer.optString("name")} from $have")
@@ -338,6 +344,10 @@ object FileTransfers {
                     part.delete()
                     throw Rejected("The file was damaged in transfer (checksum mismatch).")
                 }
+                if (transfer.purpose == AppUpdate.PURPOSE) {
+                    receiveUpdate(id, part)
+                    return@launch
+                }
                 val saved = saveToDownloads(part, transfer.name, transfer.mimeType)
                 part.delete()
                 update(id) { it.copy(status = Status.Completed, uri = saved) }
@@ -353,6 +363,24 @@ object FileTransfers {
                 }
             }
         }
+    }
+
+    /** A Tellora update: checked, acknowledged, then handed to Android's installer. */
+    private suspend fun receiveUpdate(id: String, part: File) {
+        val apk = AppUpdate.apkFile(app)
+        apk.delete()
+        if (!part.renameTo(apk)) {
+            part.copyTo(apk, overwrite = true)
+            part.delete()
+        }
+        AppUpdate.check(app, apk)?.let { why ->
+            apk.delete()
+            throw Rejected(why)
+        }
+        update(id) { it.copy(status = Status.Completed) }
+        BridgeClient.sendJson(DONE, JSONObject().put("transferId", id).put("ok", true))
+        Log.i(TAG, "Received a Tellora update")
+        AppUpdate.install(app, apk)
     }
 
     private suspend fun saveToDownloads(part: File, name: String, mime: String): Uri = withContext(Dispatchers.IO) {

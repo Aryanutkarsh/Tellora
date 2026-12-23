@@ -47,6 +47,7 @@ final class ConnectionManager {
     let mirror = MirrorService()
     let remote = RemoteControlService()
     let usb = USBLink()
+    let updater = PhoneAppUpdater()
 
     // MARK: Timing
 
@@ -121,6 +122,8 @@ final class ConnectionManager {
         clipboard.connection = self
         mirror.attach(self)
         remote.attach(self)
+        updater.connection = self
+        files.onSendFinished = { [weak updater] transfer in updater?.sendFinished(transfer) }
         calls.onMissedCall = { [weak notifications] call in notifications?.showMissedCall(call) }
     }
 
@@ -535,6 +538,7 @@ final class ConnectionManager {
         files.phoneConnected()
         remote.phoneConnected(hello)
         record("Connected to \(hello.deviceName) at \(session.host) (encrypted).")
+        if let updated = updater.phoneConnected(hello) { record(updated) }
         log.notice("Authenticated \(hello.deviceName, privacy: .public) (\(hello.model, privacy: .public))")
     }
 
@@ -561,7 +565,8 @@ final class ConnectionManager {
                !clipboard.handle(type: header.type, raw: raw),
                !files.handle(type: header.type, raw: raw),
                !mirror.handle(type: header.type, raw: raw),
-               !remote.handle(type: header.type, raw: raw) {
+               !remote.handle(type: header.type, raw: raw),
+               !updater.handle(type: header.type, raw: raw) {
                 log.info("Unhandled message type \(header.type, privacy: .public)")
             }
         default:

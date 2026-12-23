@@ -32,6 +32,11 @@
     <!-- Find my phone: vibrate while ringing -->
     <uses-permission android:name="android.permission.VIBRATE" />
 
+    <!-- Updates sent from the computer (AppUpdate): Android's installer asks
+         first, unless it lets Tellora update itself without asking (Android 12+). -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
+
     <!-- Lets the notification listener read other apps' names and icons. -->
     <queries>
         <intent>
@@ -61,6 +66,11 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+
+        <!-- The package installer's answer for an update from the computer -->
+        <receiver
+            android:name=".update.UpdateStatusReceiver"
+            android:exported="false" />
 
         <service
             android:name=".BridgeService"

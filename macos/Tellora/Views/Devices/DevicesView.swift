@@ -41,7 +41,8 @@ struct DevicesView: View {
                             PairedDeviceRow(device: device,
                                             isConnected: connection.phone?.deviceId == device.id
                                                 && connection.state.isConnected,
-                                            host: connection.state.host) {
+                                            host: connection.state.host,
+                                            appVersion: connection.phone?.appVersion) {
                                 deviceToRemove = device
                             }
                         }
@@ -70,6 +71,8 @@ private struct PairedDeviceRow: View {
     let device: PairedDevice
     let isConnected: Bool
     let host: String?
+    /// Tellora's version on the phone, while connected.
+    let appVersion: String?
     let onRemove: () -> Void
 
     var body: some View {
@@ -109,6 +112,7 @@ private struct PairedDeviceRow: View {
     private var details: String {
         var parts = [device.model, "Paired \(device.pairedAt.formatted(date: .abbreviated, time: .omitted))"]
         if isConnected, let host { parts.append(host) }
+        if isConnected, let appVersion { parts.append("Tellora \(appVersion)") }
         return parts.joined(separator: " · ")
     }
 }

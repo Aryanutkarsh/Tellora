@@ -12,6 +12,8 @@ nonisolated struct FileOfferPayload: Codable, Sendable {
     let name: String
     let size: Int64
     let mimeType: String
+    /// "app_update" for a phone app update (see PhoneAppUpdater); absent for ordinary files.
+    var purpose: String? = nil
 }
 
 nonisolated struct FileAcceptPayload: Codable, Sendable {
@@ -93,6 +95,8 @@ final class FileTransferService {
         var fileURL: URL?
         /// Bytes per second, smoothed.
         var speed: Double = 0
+        /// Outgoing: "app_update" for a phone app update, else nil.
+        var purpose: String? = nil
 
         var fraction: Double { size > 0 ? Double(transferred) / Double(size) : (status == .completed ? 1 : 0) }
     }
@@ -101,6 +105,8 @@ final class FileTransferService {
     private(set) var transfers: [Transfer] = []
 
     @ObservationIgnored weak var connection: ConnectionManager?
+    /// Called when a transfer to the phone completes, fails or is cancelled.
+    @ObservationIgnored var onSendFinished: ((Transfer) -> Void)?
     @ObservationIgnored private let log = Logger(subsystem: "com.tellora.mac", category: "files")
 
     static let chunkSize = 256 * 1024
@@ -181,6 +187,19 @@ final class FileTransferService {
         runQueue()
     }
 
+    /// Queues the phone app's installer for the phone, as a phone app update
+    /// (see PhoneAppUpdater). Returns the transfer's id.
+    func sendAppUpdate(_ url: URL, name: String) -> String? {
+        guard let size = (try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber)?.int64Value
+        else { return nil }
+        let id = UUID().uuidString
+        transfers.insert(Transfer(id: id, direction: .toPhone, name: name, size: size,
+                                  mimeType: "application/vnd.android.package-archive", status: .queued,
+                                  fileURL: url, purpose: "app_update"), at: 0)
+        runQueue()
+        return id
+    }
+
     private func runQueue() {
         guard queueTask == nil, connection?.state.isConnected == true else { return }
         let previous = stoppedQueueTask
@@ -235,7 +254,8 @@ final class FileTransferService {
                 Task {
                     do {
                         try await connection.sendToPhone(FileMessage.offer, FileOfferPayload(
-                            transferId: id, name: transfer.name, size: transfer.size, mimeType: transfer.mimeType))
+                            transferId: id, name: transfer.name, size: transfer.size, mimeType: transfer.mimeType,
+                            purpose: transfer.purpose))
                     } catch {
                         acceptWaiters.removeValue(forKey: id)?.resume(throwing: error)
                     }
@@ -479,8 +499,12 @@ final class FileTransferService {
 
     private func setStatus(_ id: String, _ status: Transfer.Status) {
         guard let index = transfers.firstIndex(where: { $0.id == id }) else { return }
+        let wasFinished = transfers[index].status.isFinished
         transfers[index].status = status
         if status.isFinished { transfers[index].speed = 0 }
+        if status.isFinished, !wasFinished, transfers[index].direction == .toPhone {
+            onSendFinished?(transfers[index])
+        }
     }
 
     private func updateProgress(_ id: String, _ bytes: Int64) {

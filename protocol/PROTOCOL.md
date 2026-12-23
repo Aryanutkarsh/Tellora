@@ -219,7 +219,7 @@ Phone (client)                         Mac (server)
 | `model` | string | Hardware model. |
 | `platform` | string | `"android"` or `"macos"`. |
 | `appVersion` | string | Tellora app version. |
-| `capabilities` | string[] | Optional features this side supports. Unknown values are ignored. Defined so far: `"clipboard_image"` (see [Clipboard images](#clipboard-images)); phone only: `"remote_control"` and `"desktop_mode"` (see [Remote control](#remote-control-sealed)). The Mac (2.0.5+) and the phone (2.0.6+) send it; the Windows app sends `[]`. |
+| `capabilities` | string[] | Optional features this side supports. Unknown values are ignored. Defined so far: `"clipboard_image"` (see [Clipboard images](#clipboard-images)); phone only: `"remote_control"` and `"desktop_mode"` (see [Remote control](#remote-control-sealed)), and `"app_update"` (2.1.11+, see [Phone app updates](#phone-app-updates-sealed)). The Mac (2.0.5+) and the phone (2.0.6+) send it; the Windows app sends `[]`. |
 
 ### `auth` — phone → Mac, unencrypted
 
@@ -504,7 +504,7 @@ recognise (the frame still uses up its `seq`).
 
 | Type | Direction | Payload |
 |---|---|---|
-| `file_offer` | sender → receiver | `{"transferId", "name", "size", "mimeType"}` |
+| `file_offer` | sender → receiver | `{"transferId", "name", "size", "mimeType"}`, and `"purpose": "app_update"` for a [phone app update](#phone-app-updates-sealed) (Mac → phone only; absent otherwise) |
 | `file_accept` | receiver → sender | `{"transferId", "offset"}`: bytes already received (0 for new; more when resuming). |
 | `file_chunk` (binary) | sender → receiver | 256 KiB of data at `offset`. |
 | `file_progress` | receiver → sender | `{"transferId", "received"}`: acknowledgement, every 1 MiB and at the end. |
@@ -527,6 +527,37 @@ recognise (the frame still uses up its `seq`).
   Phone: `Download/Tellora/` through MediaStore (no storage
   permission; partial files in the app cache). Name clashes get " (2)" etc.
   on the Mac and MediaStore's own renaming on the phone.
+
+## Phone app updates (sealed)
+
+The Mac app carries the phone app (`Tellora.app/Contents/Resources/PhoneApp/`:
+the APK and `version.json` with `versionName` and `versionCode`, copied in at
+build time by `scripts/bundle-phone-app.sh`). When the phone's
+`hello.appVersion` is older, the Mac offers to update it and, on request,
+sends the APK as an ordinary [file transfer](#file-transfer-sealed) whose
+`file_offer` has `"purpose": "app_update"`.
+
+- **A phone that lists `"app_update"`** (2.1.11+) keeps the file in its app
+  cache instead of Downloads. After the hash check it makes sure the file is
+  Tellora (`com.tellora.android`), not older than the installed version and
+  signed with the same key; otherwise `file_done` has `ok: false` and the
+  reason. Then it answers `file_done` with `ok: true` and hands the file to
+  Android's `PackageInstaller` as a self-update
+  (`USER_ACTION_NOT_REQUIRED`, `UPDATE_PACKAGES_WITHOUT_USER_ACTION`).
+  Android asks the user to confirm, and the first time to allow Tellora to
+  install apps, unless it lets Tellora update itself without asking. Android
+  refuses an update signed with another key, whatever the Mac sends.
+- **An older phone app** ignores `purpose` and saves the file to
+  `Download/Tellora/` like any other; the user opens it there with the Files
+  app to install it.
+
+Installing replaces the running app: Android stops it and starts it again
+(`MY_PACKAGE_REPLACED`), so success shows on the Mac as the phone reconnecting
+with the new `appVersion`.
+
+| Type | Direction | Payload |
+|---|---|---|
+| `app_update_state` | phone → Mac | `{"state": "installing" \| "confirm" \| "failed" \| "cancelled", "message": "why, or null"}`. `installing`: handed to the installer. `confirm`: waiting for the user to tap Update on the phone. `failed` / `cancelled`: not installed. |
 
 ## Screen mirroring (sealed)
 

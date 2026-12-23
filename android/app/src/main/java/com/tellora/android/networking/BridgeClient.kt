@@ -29,6 +29,7 @@ import com.tellora.android.status.DeviceStatus
 import com.tellora.android.notifications.NotifyListener
 import com.tellora.android.pairing.PairingOffer
 import com.tellora.android.pairing.PairingStore
+import com.tellora.android.update.AppUpdate
 import io.ktor.client.HttpClient
 import io.ktor.client.engine.cio.CIO
 import io.ktor.client.plugins.HttpTimeout
@@ -650,7 +651,8 @@ object BridgeClient {
                             model = "${Build.MANUFACTURER} ${Build.MODEL}",
                             appVersion = appVersion(context),
                             nonce = Base64.encodeToString(phoneNonce, Base64.NO_WRAP),
-                            capabilities = listOf(ClipboardImageRules.CAPABILITY) + ScreenMirror.capabilities(),
+                            capabilities = listOf(ClipboardImageRules.CAPABILITY, AppUpdate.CAPABILITY) +
+                                ScreenMirror.capabilities(),
                         )))
                         val proof = SecureChannel.proof(key, "nb-auth-phone", nonceBytes, phoneNonce, phoneId)
                         send(Protocol.encode(Protocol.Type.AUTH, Protocol.authPayload(

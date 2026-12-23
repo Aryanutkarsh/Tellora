@@ -18,6 +18,8 @@ struct OverviewView: View {
 
                 PhoneCard()
 
+                PhoneAppUpdateBanner()
+
                 HStack(alignment: .top, spacing: 14) {
                     Tile(title: "Notifications", icon: "bell", value: notificationsValue,
                          detail: notificationsDetail, tint: connection.notifications.items.isEmpty ? .secondary : .blue) {
@@ -180,6 +182,107 @@ private struct PhoneCard: View {
             return reason
         case .idle:
             return "Stopped. Restart it in Settings."
+        }
+    }
+}
+
+/// Says when Tellora on the phone is older than the phone app this Mac
+/// carries, updates it, and follows the update to the end.
+private struct PhoneAppUpdateBanner: View {
+    @Environment(ConnectionManager.self) private var connection
+
+    private var updater: PhoneAppUpdater { connection.updater }
+
+    var body: some View {
+        if let message {
+            HStack(alignment: .center, spacing: 14) {
+                Image(systemName: message.icon)
+                    .font(.title2)
+                    .foregroundStyle(message.tint)
+                    .frame(width: 32)
+                VStack(alignment: .leading, spacing: 4) {
+                    Text(message.title)
+                        .font(.headline)
+                    Text(message.detail)
+                        .font(.callout)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                    if let progress = message.progress {
+                        ProgressView(value: progress)
+                            .frame(maxWidth: 280)
+                    }
+                }
+                Spacer(minLength: 12)
+                buttons
+            }
+            .padding(16)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(.quaternary.opacity(0.4), in: RoundedRectangle(cornerRadius: 14))
+        }
+    }
+
+    private struct Message {
+        var icon: String
+        var tint: Color = .secondary
+        var title: String
+        var detail: String
+        var progress: Double? = nil
+    }
+
+    private var message: Message? {
+        let bundled = updater.bundled?.versionName ?? ""
+        switch updater.phase {
+        case .idle:
+            guard connection.state.isConnected, updater.phoneIsOutdated else { return nil }
+            let phone = updater.phoneVersion ?? "?"
+            return Message(icon: "arrow.down.app", tint: .blue, title: "Update Tellora on the phone",
+                           detail: "The phone has version \(phone); this Mac has \(bundled)."
+                               + (updater.phoneInstallsUpdates ? ""
+                                  : " This first time, you finish on the phone in the Files app."))
+        case .sending(let id):
+            let transfer = connection.files.transfers.first { $0.id == id }
+            var waiting = false
+            if case .waiting? = transfer?.status { waiting = true }
+            return Message(icon: "arrow.up.circle", tint: .blue, title: "Sending the update to the phone…",
+                           detail: waiting ? "Waiting for the phone to reconnect." : "Version \(bundled).",
+                           progress: transfer?.fraction ?? 0)
+        case .installing:
+            return Message(icon: "arrow.triangle.2.circlepath", tint: .blue, title: "Installing on the phone…",
+                           detail: "Tellora on the phone restarts when it's done. If the phone asks, tap Update.")
+        case .confirm:
+            return Message(icon: "hand.tap", tint: .blue, title: "Tap Update on your phone",
+                           detail: "Android asks before installing. If it first asks to allow Tellora to install apps, "
+                               + "allow it, go back, and tap Update.")
+        case .savedOnPhone(let fileName):
+            return Message(icon: "folder", tint: .blue, title: "Finish on the phone",
+                           detail: "The update is in Download › Tellora › \(fileName). Open it with the Files app "
+                               + "(My Files) and tap Update. Only this once: later updates install from here.")
+        case .failed(let why):
+            return Message(icon: "exclamationmark.triangle", tint: .orange,
+                           title: "The phone app wasn't updated", detail: why)
+        }
+    }
+
+    @ViewBuilder
+    private var buttons: some View {
+        switch updater.phase {
+        case .idle:
+            Button("Update Phone App") { updater.start() }
+                .buttonStyle(.borderedProminent)
+        case .sending:
+            Button("Cancel") { updater.dismiss() }
+        case .failed:
+            HStack(spacing: 8) {
+                if connection.state.isConnected && updater.phoneIsOutdated {
+                    Button("Try Again") { updater.dismiss(); updater.start() }
+                        .buttonStyle(.borderedProminent)
+                }
+                Button("Hide") { updater.dismiss() }
+            }
+        case .savedOnPhone:
+            Button("Done") { updater.dismiss() }
+        case .installing, .confirm:
+            Button("Hide") { updater.dismiss() }
         }
     }
 }

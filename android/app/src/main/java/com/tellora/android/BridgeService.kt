@@ -9,6 +9,7 @@ import com.tellora.android.calls.CallMonitor
 import com.tellora.android.clipboard.ClipboardSendActivity
 import com.tellora.android.clipboard.ClipboardWatcher
 import com.tellora.android.files.FileTransfers
+import com.tellora.android.update.AppUpdate
 import com.tellora.android.findphone.FindPhone
 import com.tellora.android.mirror.ScreenMirror
 import com.tellora.android.status.DeviceStatus
@@ -47,6 +48,7 @@ class BridgeService : Service() {
         startForeground(1, notification(statusText), ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE)
 
         FileTransfers.init(this, scope)
+        AppUpdate.init(this)
         FindPhone.init(this)
         ScreenMirror.init(this, scope)
         BridgeClient.start(this, scope)

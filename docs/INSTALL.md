@@ -114,6 +114,7 @@ your two devices have.
 | **Too many notifications?** | Right-click a notification → **Mute … on the Mac**, or Notifications → filter button to pick apps. They still show on the phone. |
 | **Find my phone** | **Ring Phone** on the Overview or in the menu bar. It rings loudly even on silent; tap **Stop** on the phone or open Tellora. |
 | **Battery** | The phone's battery and 4G/5G show on the Overview and in the menu bar. You get a banner at 15% and when fully charged. |
+| **Updating the phone app** | The Mac app includes the latest phone app. When the phone's is older, the Overview says so: click **Update Phone App**, then tap **Update** on the phone if it asks. The first time, Android may ask to allow Tellora to install apps. Phone apps before 2.1.11 can't install it themselves: they save it to *Download/Tellora*, where you open it with the Files app (My Files) once. |
 
 ## Optional: automatic phone → Mac clipboard
 

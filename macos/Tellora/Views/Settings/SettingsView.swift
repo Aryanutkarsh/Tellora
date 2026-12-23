@@ -78,6 +78,7 @@ struct SettingsView: View {
 
             Section("About") {
                 LabeledContent("Version", value: appVersion)
+                LabeledContent("Phone app included", value: connection.updater.bundled?.versionName ?? "None")
                 LabeledContent("Protocol", value: "v\(ProtocolInfo.version), encrypted (AES-256-GCM)")
                 Text("Tellora connects your Android phone to your Mac over your local Wi-Fi or the phone's hotspot. Nothing goes through the internet or a cloud service.")
                     .font(.caption)

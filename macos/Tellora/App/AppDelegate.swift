@@ -81,6 +81,7 @@ enum SendToPhone {
 /// - `scroll?x=0.5&y=0.5&dy=-2`
 /// - `text?t=hello`
 /// - `wake`
+/// - `update-phone?force=1`: Update Phone App; `force` sends it even if the phone has the same version
 enum DebugCommands {
     static func run(_ url: URL) {
         let log = Logger(subsystem: "com.tellora.mac", category: "debug")
@@ -130,6 +131,8 @@ enum DebugCommands {
             connection.mirror.sendDebugInput(.text(value("t") ?? ""))
         case "wake":
             connection.mirror.sendDebugInput(.wake)
+        case "update-phone":
+            connection.updater.start(force: value("force") == "1")
         default:
             log.notice("Unknown debug command")
         }
