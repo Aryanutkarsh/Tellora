@@ -21,7 +21,10 @@ export function getDownload(platform: Platform): Download {
       (local
         ? `${import.meta.env.BASE_URL}downloads/${target.file}`
         : undefined),
-    size: local ? `${(local.size / 1e6).toFixed(1)} MB` : undefined,
-    sha256: local?.sha256,
+    size:
+      (local?.size ?? target.bytes) !== undefined
+        ? `${((local?.size ?? target.bytes)! / 1e6).toFixed(1)} MB`
+        : undefined,
+    sha256: local?.sha256 ?? target.sha256,
   }
 }
