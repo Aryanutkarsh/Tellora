@@ -17,5 +17,3 @@ build/
 windows/build/
 windows/.gradle/
 windows/.kotlin/
-website/downloads/*
-!website/downloads/.gitkeep

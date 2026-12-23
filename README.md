@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="website/assets/icon.png" width="112" alt="Tellora icon">
+  <img src="web/public/icon.png" width="112" alt="Tellora icon">
 </p>
 
 <h1 align="center">Tellora</h1>
@@ -136,7 +136,7 @@ over the old app. Back the keystore up.
 | `protocol/` | Wire protocol and example messages |
 | `docs/` | Install guides, how file transfer works, test report |
 | `scripts/` | Release builds, and bundling `adb` and the phone app into the Mac app |
-| `website/` | Static download page ([website/README.md](website/README.md)) |
+| `web/` | Website: React, Vite and shadcn/ui ([web/README.md](web/README.md)) |
 
 ## Version history
 
