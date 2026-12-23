@@ -167,4 +167,10 @@ Every change is in the commit history.
 Remote control uses Android's adb (Android SDK Platform-Tools, © The Android
 Open Source Project, Apache License 2.0), bundled in the Mac app, and a
 phone-side technique from [scrcpy](https://github.com/Genymobile/scrcpy)
-(© Genymobile and Romain Vimont, Apache License 2.0).
+(© Genymobile and Romain Vimont, Apache License 2.0). See
+[android/NOTICE](android/NOTICE) and [macos/NOTICE](macos/NOTICE).
+
+## License
+
+Tellora is released under the [MIT License](LICENSE). The third-party parts
+above keep their own licenses.
