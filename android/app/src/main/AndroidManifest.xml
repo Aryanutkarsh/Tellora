@@ -39,8 +39,12 @@
         </intent>
     </queries>
 
+    <!-- No backups: the pairing must stay on this phone (its key opens only
+         with this phone's Keystore, and the phone id must stay unique), and
+         nothing else is worth restoring. The rules also stop Android 12+
+         phone-to-phone transfers, which allowBackup alone doesn't. -->
     <application
-        android:allowBackup="true"
+        android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
         android:fullBackupContent="@xml/backup_rules"
         android:icon="@mipmap/ic_launcher"

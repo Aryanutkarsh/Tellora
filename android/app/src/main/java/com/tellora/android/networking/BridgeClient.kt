@@ -181,6 +181,9 @@ object BridgeClient {
     /** The server said the pairing is gone or the code is unusable. */
     private class PairingRejected(val code: String, message: String) : Exception(message)
 
+    /** Local only: the stored pairing key can't be decrypted (its Keystore key is gone). */
+    private const val KEY_UNREADABLE = "key_unreadable"
+
     private val http by lazy {
         HttpClient(CIO) {
             install(HttpTimeout) { connectTimeoutMillis = 5_000 }
@@ -508,7 +511,10 @@ object BridgeClient {
                         else _state.value = State.Waiting(why)
                     } else {
                         PairingStore.forget()
-                        _state.value = State.NotPaired("The computer no longer has this phone paired. Pair again.")
+                        _state.value = State.NotPaired(
+                            if (e.code == KEY_UNREADABLE) "This phone can't read its pairing key. Pair again."
+                            else "The computer no longer has this phone paired. Pair again."
+                        )
                     }
                     pause(1_000)
                     continue
@@ -547,7 +553,7 @@ object BridgeClient {
     private suspend fun session(context: Context, host: String, offer: PairingOffer?): Boolean {
         val pairingMode = offer != null
         val key: ByteArray = offer?.secret ?: PairingStore.key()
-            ?: throw PairingRejected(Protocol.ErrorCode.NOT_PAIRED, "The pairing key is missing.")
+            ?: throw PairingRejected(KEY_UNREADABLE, "This phone can't read its pairing key.")
         val expectedMacId = offer?.macId ?: PairingStore.paired.value?.macId
         val phoneId = PairingStore.phoneId
         val phoneNonce = SecureChannel.randomBytes(32)
