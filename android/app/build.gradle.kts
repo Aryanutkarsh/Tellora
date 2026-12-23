@@ -59,6 +59,12 @@ android {
     }
 }
 
+// Name the APKs after the app and version: Tellora-2.1.10-release.apk
+// instead of app-release.apk (debug builds: Tellora-2.1.10-debug.apk).
+base {
+    archivesName = "Tellora-${android.defaultConfig.versionName}"
+}
+
 dependencies {
     // Kotlin Coroutines
     implementation("org.jetbrains.kotlinx:kotlinx-coroutines-android:1.10.2")

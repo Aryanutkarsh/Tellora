@@ -25,8 +25,8 @@ ditto -c -k --keepParent "$APP" "$DIST/Tellora-$VERSION-macOS.zip"
 echo "→ Android app (release)"
 export JAVA_HOME="${JAVA_HOME:-/Applications/Android Studio.app/Contents/jbr/Contents/Home}"
 (cd android && ./gradlew :app:assembleRelease -q --console=plain)
-APK=android/app/build/outputs/apk/release/app-release.apk
-if [ ! -f "$APK" ]; then
+APK=$(ls android/app/build/outputs/apk/release/Tellora-*-release.apk 2>/dev/null | head -1)
+if [ -z "$APK" ] || [ ! -f "$APK" ]; then
   echo "No signed APK: set up the release keystore (see android/app/build.gradle.kts)." >&2
   exit 1
 fi
