@@ -6,6 +6,11 @@
 
 <p align="center">Your Android phone, on your Mac. No cloud. No internet needed.</p>
 
+<p align="center">
+  <a href="https://tellora.shashankchaurasia.com"><b>Website</b></a> ·
+  <a href="https://github.com/shashankchaurasia136/Tellora/releases/latest"><b>Download</b></a>
+</p>
+
 Tellora connects an Android phone to a Mac over your own Wi-Fi, the phone's
 hotspot or a USB cable. Notifications, calls, the clipboard, files and the
 phone's screen come to the Mac. There's no server, no account and no cloud in
@@ -78,6 +83,8 @@ transfer from first principles.
 
 ## Install
 
+Download the apps from [tellora.shashankchaurasia.com](https://tellora.shashankchaurasia.com)
+or the [latest release](https://github.com/shashankchaurasia136/Tellora/releases/latest).
 Tellora isn't in the App Store or Google Play, so both systems ask you to
 confirm once.
 
