@@ -81,11 +81,18 @@ object AppUpdate {
         }
     }
 
-    /** Hands [apk] to Android's installer, then deletes it. Reports the outcome to the computer. */
-    fun install(context: Context, apk: File) {
+    /**
+     * Hands [apk] to Android's installer and reports the outcome to the
+     * computer. The file is kept until the outcome is known, to try again.
+     */
+    fun install(context: Context, apk: File, mayRetry: Boolean = true) {
         val app = context.applicationContext
         @Suppress("DEPRECATION")
         val versionName = app.packageManager.getPackageArchiveInfo(apk.path, 0)?.versionName
+        // Not allowed to install apps yet: Android first asks to allow it, and
+        // (seen on a Galaxy S24) cancels this attempt even when the user does.
+        // Then onStatus tries once more.
+        val retry = mayRetry && !app.packageManager.canRequestPackageInstalls()
         try {
             val installer = app.packageManager.packageInstaller
             val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
@@ -106,6 +113,7 @@ object AppUpdate {
                 }
                 val status = Intent(app, UpdateStatusReceiver::class.java).setAction(ACTION_STATUS)
                     .putExtra(EXTRA_VERSION, versionName)
+                    .putExtra(EXTRA_RETRY, retry)
                 // Mutable: the installer adds the outcome to it.
                 val callback = PendingIntent.getBroadcast(app, sessionId, status,
                     PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE)
@@ -115,21 +123,29 @@ object AppUpdate {
             Log.i(TAG, "Installing the update from the computer (${versionName ?: "unknown version"})")
         } catch (e: Exception) {
             Log.w(TAG, "Couldn't start installing the update: $e")
-            report("failed", "The phone couldn't start installing the update: ${e.message}")
-        } finally {
             apk.delete()
+            report("failed", "The phone couldn't start installing the update: ${e.message}")
         }
     }
 
+    /** Sessions whose outcome was handled: Android may deliver it twice. */
+    private val handled = mutableSetOf<String>()
+
     /** The installer's answer (from [UpdateStatusReceiver]). */
+    @Synchronized
     internal fun onStatus(context: Context, intent: Intent) {
         val status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)
         val message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
+        val session = intent.getIntExtra(PackageInstaller.EXTRA_SESSION_ID, -1)
+        if (!handled.add("$session/$status")) return
         val notifications = context.getSystemService(NotificationManager::class.java)
+        val apk = apkFile(context)
+        if (status != PackageInstaller.STATUS_PENDING_USER_ACTION) notifications.cancel(NOTIFICATION_ID)
         when (status) {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 val confirm = IntentCompat.getParcelableExtra(intent, Intent.EXTRA_INTENT, Intent::class.java)
                 if (confirm == null) {
+                    apk.delete()
                     report("failed", "Android didn't ask to confirm the update.")
                     return
                 }
@@ -152,16 +168,23 @@ object AppUpdate {
             }
             PackageInstaller.STATUS_SUCCESS -> {
                 // Usually unseen: installing stops this app first.
-                notifications.cancel(NOTIFICATION_ID)
+                apk.delete()
                 Log.i(TAG, "Update installed")
             }
             PackageInstaller.STATUS_FAILURE_ABORTED -> {
-                notifications.cancel(NOTIFICATION_ID)
+                if (intent.getBooleanExtra(EXTRA_RETRY, false) && apk.exists() &&
+                    context.packageManager.canRequestPackageInstalls()
+                ) {
+                    Log.i(TAG, "Update: allowed to install apps now; trying again")
+                    install(context, apk, mayRetry = false)
+                    return
+                }
+                apk.delete()
                 report("cancelled", "The update was cancelled on the phone.")
                 Log.i(TAG, "Update cancelled on the phone")
             }
             else -> {
-                notifications.cancel(NOTIFICATION_ID)
+                apk.delete()
                 val why = when (status) {
                     PackageInstaller.STATUS_FAILURE_BLOCKED -> "The phone blocked the update."
                     PackageInstaller.STATUS_FAILURE_CONFLICT ->
@@ -178,6 +201,7 @@ object AppUpdate {
     }
 
     private const val EXTRA_VERSION = "version"
+    private const val EXTRA_RETRY = "retry"
 
     private fun report(state: String, message: String?) {
         BridgeClient.sendIfConnected(STATE, JSONObject().put("state", state).put("message", message ?: JSONObject.NULL))
@@ -187,6 +211,14 @@ object AppUpdate {
 /** Receives the package installer's outcome for an update session. */
 class UpdateStatusReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        AppUpdate.onStatus(context, intent)
+        // Off the main thread: trying again copies the update into a new session.
+        val pending = goAsync()
+        Thread {
+            try {
+                AppUpdate.onStatus(context, intent)
+            } finally {
+                pending.finish()
+            }
+        }.start()
     }
 }
