@@ -2,11 +2,12 @@ import AppKit
 import UserNotifications
 import os
 
-/// Shows phone notifications as macOS banners, with Reply and Dismiss.
+/// Shows phone notifications as macOS banners, with Reply and Dismiss, and
+/// Copy Code when the notification holds a one-time code.
 final class MacNotifier: NSObject, UNUserNotificationCenterDelegate {
 
     struct Response {
-        enum Kind { case reply(String), dismiss, open }
+        enum Kind { case reply(String), dismiss, open, copyCode(String) }
         let key: String
         let kind: Kind
     }
@@ -19,10 +20,13 @@ final class MacNotifier: NSObject, UNUserNotificationCenterDelegate {
     private enum Category {
         static let replyable = "phone.replyable"
         static let plain = "phone.plain"
+        static let codeReplyable = "phone.code.replyable"
+        static let code = "phone.code"
     }
     private enum ActionID {
         static let reply = "reply"
         static let dismiss = "dismiss"
+        static let copyCode = "copyCode"
     }
 
     override init() {
@@ -32,9 +36,14 @@ final class MacNotifier: NSObject, UNUserNotificationCenterDelegate {
                                                   options: [], textInputButtonTitle: "Send",
                                                   textInputPlaceholder: "Reply from your Mac")
         let dismiss = UNNotificationAction(identifier: ActionID.dismiss, title: "Dismiss on Phone")
+        // First, so it's the button on the banner itself.
+        let copyCode = UNNotificationAction(identifier: ActionID.copyCode, title: "Copy Code")
         center.setNotificationCategories([
             UNNotificationCategory(identifier: Category.replyable, actions: [reply, dismiss], intentIdentifiers: []),
             UNNotificationCategory(identifier: Category.plain, actions: [dismiss], intentIdentifiers: []),
+            UNNotificationCategory(identifier: Category.codeReplyable, actions: [copyCode, reply, dismiss],
+                                   intentIdentifiers: []),
+            UNNotificationCategory(identifier: Category.code, actions: [copyCode, dismiss], intentIdentifiers: []),
         ])
     }
 
@@ -54,8 +63,14 @@ final class MacNotifier: NSObject, UNUserNotificationCenterDelegate {
         content.body = notification.latestMessage ?? notification.text
         content.sound = .default
         content.threadIdentifier = notification.packageName
-        content.categoryIdentifier = notification.replyAction != nil ? Category.replyable : Category.plain
-        content.userInfo = ["key": notification.key]
+        let replyable = notification.replyAction != nil
+        if let code = notification.oneTimeCode {
+            content.categoryIdentifier = replyable ? Category.codeReplyable : Category.code
+            content.userInfo = ["key": notification.key, "code": code]
+        } else {
+            content.categoryIdentifier = replyable ? Category.replyable : Category.plain
+            content.userInfo = ["key": notification.key]
+        }
         if let attachment = Self.attachment(icon, key: notification.key) {
             content.attachments = [attachment]
         }
@@ -119,6 +134,9 @@ final class MacNotifier: NSObject, UNUserNotificationCenterDelegate {
             // Closing a banner on the Mac doesn't touch the phone; only the
             // explicit "Dismiss on Phone" action does.
             kind = .dismiss
+        case ActionID.copyCode:
+            guard let code = response.notification.request.content.userInfo["code"] as? String else { return }
+            kind = .copyCode(code)
         default:
             kind = .open
         }

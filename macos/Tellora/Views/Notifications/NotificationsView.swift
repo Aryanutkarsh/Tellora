@@ -96,11 +96,13 @@ private struct NotificationCard: View {
     @State private var replying = false
     @State private var replyText = ""
     @State private var hovering = false
+    @State private var copied = false
     @FocusState private var replyFocused: Bool
 
     private var service: NotificationService { connection.notifications }
 
     var body: some View {
+        let code = notification.oneTimeCode
         VStack(alignment: .leading, spacing: 10) {
             HStack(alignment: .top, spacing: 12) {
                 appIcon
@@ -143,8 +145,8 @@ private struct NotificationCard: View {
                 }
             }
 
-            if interactive && (!notification.actions.isEmpty) {
-                actionRow
+            if code != nil || (interactive && !notification.actions.isEmpty) {
+                actionRow(code: code)
             }
 
             if replying {
@@ -166,6 +168,9 @@ private struct NotificationCard: View {
         .background(.quaternary.opacity(hovering ? 0.55 : 0.4), in: RoundedRectangle(cornerRadius: 12))
         .onHover { hovering = $0 }
         .contextMenu {
+            if let code {
+                Button("Copy Code \(code)") { service.copyCode(code) }
+            }
             Button("Mute \(notification.appName) on the Mac") {
                 service.setMuted(notification.packageName, true)
             }
@@ -191,18 +196,36 @@ private struct NotificationCard: View {
         .clipShape(RoundedRectangle(cornerRadius: 8))
     }
 
-    private var actionRow: some View {
+    /// Copy Code works offline (the code is in the text); the phone's own
+    /// actions need the phone connected.
+    private func actionRow(code: String?) -> some View {
         HStack(spacing: 8) {
-            if notification.replyAction != nil && !replying {
+            if let code {
                 Button {
-                    replying = true
-                    replyFocused = true
+                    service.copyCode(code)
+                    copied = true
                 } label: {
-                    Label("Reply", systemImage: "arrowshape.turn.up.left")
+                    Label(copied ? "Copied" : "Copy \(code)", systemImage: copied ? "checkmark" : "doc.on.doc")
+                }
+                .help("Copy the code to the Mac's clipboard")
+                .task(id: copied) {
+                    guard copied else { return }
+                    try? await Task.sleep(for: .seconds(2))
+                    copied = false
                 }
             }
-            ForEach(notification.buttonActions) { action in
-                Button(action.title) { service.perform(action, on: notification) }
+            if interactive {
+                if notification.replyAction != nil && !replying {
+                    Button {
+                        replying = true
+                        replyFocused = true
+                    } label: {
+                        Label("Reply", systemImage: "arrowshape.turn.up.left")
+                    }
+                }
+                ForEach(notification.buttonActions) { action in
+                    Button(action.title) { service.perform(action, on: notification) }
+                }
             }
         }
         .controlSize(.small)

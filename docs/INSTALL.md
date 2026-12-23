@@ -107,6 +107,7 @@ your two devices have.
 | | How |
 |---|---|
 | **Notifications** | Appear as Mac banners. Reply or dismiss from the banner or the Notifications screen. |
+| **Login codes (OTP)** | When a notification has a one-time code, its banner and card get **Copy Code**: click it, then paste (⌘V) on the website. |
 | **Calls** | A panel appears on the Mac: **Answer** or **Decline**. The audio stays on the phone (use its speaker or earbuds). |
 | **Clipboard** | Copy on the Mac, paste on the phone. Automatic. From the phone: select text → **Send to computer** (or Share → Send to computer). |
 | **Files** | Mac → phone: drag files onto **File Transfer**, or in Finder right-click → **Services → Send to Phone** (or Open With → Tellora, or drop on the Dock icon). Phone → Mac: Share → **Send file to computer**. Files arrive in *Downloads/Tellora* on both. |

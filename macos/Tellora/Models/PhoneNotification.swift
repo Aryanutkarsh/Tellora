@@ -33,6 +33,8 @@ nonisolated struct PhoneNotification: Codable, Sendable, Identifiable, Equatable
     var date: Date { Date(timeIntervalSince1970: TimeInterval(postedAt) / 1000) }
     var replyAction: Action? { actions.first { $0.reply } }
     var buttonActions: [Action] { actions.filter { !$0.reply } }
+    /// A one-time code (OTP) in the newest message, for "Copy Code".
+    var oneTimeCode: String? { OneTimeCode.find(title: title, body: latestMessage ?? text) }
 }
 
 // MARK: - Wire payloads

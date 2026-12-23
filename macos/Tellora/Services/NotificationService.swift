@@ -225,6 +225,18 @@ final class NotificationService {
     }
 
     private func handleBannerResponse(_ response: MacNotifier.Response) {
+        // These don't need the notification to still be on the phone (the
+        // battery, missed-call and file banners never were).
+        switch response.kind {
+        case .open:
+            NSApp.activate()
+            return
+        case .copyCode(let code):
+            copyCode(code)
+            return
+        case .reply, .dismiss:
+            break
+        }
         guard let notification = items.first(where: { $0.key == response.key }) else {
             lastError = "That notification is no longer on the phone."
             return
@@ -232,7 +244,18 @@ final class NotificationService {
         switch response.kind {
         case .reply(let text): reply(text, to: notification)
         case .dismiss: dismiss(notification)
-        case .open: NSApp.activate()
+        case .open, .copyCode: break
         }
+    }
+
+    /// Puts a one-time code on the Mac's clipboard, marked concealed so
+    /// clipboard managers (and Tellora's own clipboard sync, which would only
+    /// send it back to the phone) leave it alone.
+    func copyCode(_ code: String) {
+        let pasteboard = NSPasteboard.general
+        pasteboard.clearContents()
+        pasteboard.setString(code, forType: .string)
+        pasteboard.setData(Data(), forType: .init("org.nspasteboard.ConcealedType"))
+        log.info("Copied a one-time code")
     }
 }
