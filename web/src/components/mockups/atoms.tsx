@@ -85,7 +85,7 @@ export function MacBanner({
   return (
     <div
       className={cn(
-        "flex items-center gap-3 rounded-[18px] border border-white/14 bg-[#2a2440] p-3 text-left shadow-[0_18px_50px_-12px_rgb(0_0_0/0.8)]",
+        "app-ui flex items-center gap-3 rounded-[18px] border border-white/14 bg-[#2a2440] p-3 text-left shadow-[0_16px_36px_-14px_rgb(28_15_63/0.8)]",
         className
       )}
     >

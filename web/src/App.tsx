@@ -1,3 +1,4 @@
+import { Author } from "@/components/sections/author"
 import { Connect } from "@/components/sections/connect"
 import { Demo } from "@/components/sections/demo"
 import { Downloads } from "@/components/sections/downloads"
@@ -30,6 +31,7 @@ export function App() {
         <Downloads />
         <Setup />
         <Faq />
+        <Author />
       </main>
       <Footer />
     </>

@@ -1,102 +1,109 @@
-import { useEffect, useRef } from "react"
+import { useEffect, useRef, useState } from "react"
 import { LockKeyhole } from "lucide-react"
-import { AppIcon } from "@/components/mockups/atoms"
-import { useInView } from "@/hooks/use-in-view"
+import { MacBuddy, PhoneBuddy } from "@/components/buddies/buddies"
 import { useReducedMotion } from "@/hooks/use-media-query"
+import { canEncrypt, seal, type Sealed } from "@/lib/cipher"
 
 const HEX = "0123456789abcdef"
-const COLUMNS = 24
-const ROWS = 7
+const START = "Running late, 10 minutes!"
 
-const randomRow = () =>
-  Array.from({ length: COLUMNS }, () => HEX[Math.floor(Math.random() * 16)])
+/** Shows text by settling it, left to right, out of random hex. */
+function useScramble(text: string, reduced: boolean) {
+  const ref = useRef<HTMLParagraphElement>(null)
+  useEffect(() => {
+    const el = ref.current
+    if (!el) return
+    if (reduced) {
+      el.textContent = text
+      return
+    }
+    const began = performance.now()
+    let frame = 0
+    const draw = (now: number) => {
+      const done = Math.min(1, (now - began) / 650)
+      const settled = Math.floor(text.length * done)
+      let out = text.slice(0, settled)
+      for (let i = settled; i < text.length; i++)
+        out +=
+          text[i] === " " ? " " : HEX[Math.floor(Math.random() * HEX.length)]
+      el.textContent = out
+      if (done < 1) frame = requestAnimationFrame(draw)
+    }
+    frame = requestAnimationFrame(draw)
+    return () => cancelAnimationFrame(frame)
+  }, [text, reduced])
+  return ref
+}
 
-/** Hex that keeps changing, standing in for encrypted traffic. */
-function CipherStream({ playing }: { playing: boolean }) {
-  const ref = useRef<HTMLPreElement>(null)
+/** Type on the phone, and watch the message really be encrypted on the way. */
+export function PrivacyVisual() {
+  const [text, setText] = useState(START)
+  const [sealed, setSealed] = useState<Sealed>({ hex: "", opened: START })
+  const [works] = useState(canEncrypt)
+  const cipher = useScramble(sealed.hex, useReducedMotion())
 
   useEffect(() => {
-    const rows = Array.from({ length: ROWS }, randomRow)
-    const draw = () => {
-      if (!ref.current) return
-      ref.current.textContent = rows
-        .map((row) => row.join("").replace(/(..)(?!$)/g, "$1 "))
-        .join("\n")
+    if (!works) return
+    let current = true
+    seal(text)
+      .then((result) => current && setSealed(result))
+      .catch(() => {})
+    return () => {
+      current = false
     }
-    draw()
-    if (!playing) return
-    const timer = setInterval(() => {
-      for (const row of rows) {
-        // The stream flows from the phone to the Mac.
-        row.pop()
-        row.pop()
-        row.unshift(
-          HEX[Math.floor(Math.random() * 16)],
-          HEX[Math.floor(Math.random() * 16)]
-        )
-      }
-      draw()
-    }, 160)
-    return () => clearInterval(timer)
-  }, [playing])
+  }, [text, works])
 
   return (
-    <pre
-      ref={ref}
-      className="font-mono text-[13px] leading-[1.75] text-violet-soft/85"
-    />
-  )
-}
-
-function Message() {
-  return (
-    <div className="flex items-start gap-3 rounded-[18px] bg-[#2a2440] p-3.5">
-      <AppIcon app="Messages" />
-      <div>
-        <p className="text-sm font-semibold">Priya</p>
-        <p className="text-sm leading-snug text-foreground/80">
-          Running late, 10 minutes!
-        </p>
-      </div>
-    </div>
-  )
-}
-
-export function PrivacyVisual() {
-  const [ref, inView] = useInView<HTMLDivElement>()
-  const reduced = useReducedMotion()
-
-  return (
-    <div
-      ref={ref}
-      role="img"
-      aria-label="A message is readable on the phone and on the Mac. In between, it travels directly as AES-256-GCM encrypted data."
-      className="grid grid-cols-[minmax(0,1fr)] items-center lg:grid-cols-[300px_1fr_minmax(0,380px)]"
-    >
-      <div className="mx-auto w-full max-w-[300px] rounded-[34px] border border-white/22 bg-ink-2 p-3 pt-9 pb-10 lg:mx-0">
-        <Message />
-        <p className="mt-6 text-center text-sm text-muted-foreground">
-          On your phone
-        </p>
-      </div>
-      <div className="relative flex flex-col items-center py-6 lg:py-0">
-        <div className="absolute inset-y-0 left-1/2 w-px bg-violet/50 lg:inset-x-0 lg:top-1/2 lg:left-0 lg:h-px lg:w-full" />
-        <div className="relative overflow-hidden bg-ink [mask-image:linear-gradient(90deg,transparent,#000_18%,#000_82%,transparent)] px-3 py-4">
-          <CipherStream playing={inView && !reduced} />
+    <div>
+      <div className="grid items-stretch gap-x-3 gap-y-3 lg:grid-cols-[1fr_1.25fr_1fr]">
+        <div className="tone-mint relative flex flex-col rounded-[30px] p-6">
+          <span className="absolute bottom-full left-8 h-[142px] w-[108px] overflow-x-visible overflow-y-clip">
+            <PhoneBuddy className="w-full translate-y-3 -rotate-6" />
+          </span>
+          <label
+            htmlFor="secret"
+            className="relative font-heading text-2xl font-extrabold tracking-[-0.02em]"
+          >
+            Type on the phone
+          </label>
+          <textarea
+            id="secret"
+            rows={3}
+            maxLength={80}
+            value={text}
+            onChange={(event) => setText(event.target.value)}
+            autoComplete="off"
+            className="relative mt-3 w-full flex-1 resize-none rounded-[20px] bg-white p-4 text-lg leading-snug font-medium focus-ring"
+          />
         </div>
-        <p className="relative mt-1 flex items-center gap-2 rounded-full border border-violet/40 bg-ink px-4 py-2 font-mono text-xs text-violet-soft">
-          <LockKeyhole className="size-3.5" />
-          AES-256-GCM
-        </p>
-      </div>
-      <div className="mx-auto w-full max-w-[380px] px-4 lg:mr-0">
-        <div className="rounded-t-[18px] border border-white/22 bg-ink-2 p-4 pt-9 pb-10">
-          <Message />
-          <p className="mt-6 text-center text-sm text-muted-foreground">
-            On your Mac
+        <div className="flex flex-col rounded-[30px] border-2 border-dashed border-white/30 p-6">
+          <p className="flex items-center gap-2.5 font-heading text-2xl font-extrabold tracking-[-0.02em]">
+            <LockKeyhole className="size-6 text-sun" strokeWidth={2.5} />
+            What the network sees
+          </p>
+          <p
+            ref={cipher}
+            aria-label="The message as encrypted bytes"
+            className="mt-4 min-h-[13.5em] flex-1 font-mono text-[15px] leading-[1.8] break-words text-sun lg:min-h-[12em]"
+          />
+          <p className="mt-3 text-[15px] text-muted-foreground">
+            {works
+              ? "Encrypted here in your browser with AES-256-GCM, the cipher Tellora uses. Nothing you type is sent anywhere."
+              : "Open this page over HTTPS to see your message encrypted."}
           </p>
         </div>
-        <div className="-mx-4 h-3 rounded-b-[12px] bg-[#3a3649]" />
+        <div className="tone-sun relative flex flex-col rounded-[30px] p-6 max-lg:mt-[110px]">
+          <MacBuddy className="absolute right-6 bottom-[calc(100%-5px)] w-[176px]" />
+          <p className="font-heading text-2xl font-extrabold tracking-[-0.02em]">
+            Read on the Mac
+          </p>
+          <p
+            aria-live="polite"
+            className="mt-3 min-h-[6.2rem] flex-1 rounded-[20px] bg-white p-4 text-lg leading-snug font-medium break-words"
+          >
+            {sealed.opened}
+          </p>
+        </div>
       </div>
     </div>
   )

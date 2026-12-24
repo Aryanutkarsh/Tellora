@@ -1,3 +1,4 @@
+import { SleepyCloud } from "@/components/buddies/buddies"
 import { Reveal } from "@/components/site/reveal"
 import { Section, SectionHeading } from "@/components/site/section"
 import { PrivacyVisual } from "./privacy-visual"
@@ -37,24 +38,25 @@ const PROTECTIONS = [
 
 export function Privacy() {
   return (
-    <Section id="privacy" className="border-t border-line">
+    <Section id="privacy" tone="ink">
       <SectionHeading
         id="privacy"
-        title="Your data stays yours."
+        lines={["Your data stays yours."]}
         align="center"
       >
         Your devices communicate directly. Your data doesn't need to visit
         someone else's server.
       </SectionHeading>
-      <Reveal className="mt-16 sm:mt-20">
+      <Reveal className="mt-40">
         <PrivacyVisual />
       </Reveal>
-      <div className="mt-20 grid gap-14 lg:mt-28 lg:grid-cols-[5fr_7fr] lg:gap-20">
+      <div className="mt-24 grid gap-14 lg:mt-32 lg:grid-cols-[5fr_7fr] lg:gap-20">
         <Reveal>
-          <ul className="text-[clamp(2rem,4vw,3.25rem)] leading-[1.12] font-semibold tracking-[-0.035em]">
+          <SleepyCloud className="mb-10 w-[210px] text-[#c9b8ff] sm:w-[260px]" />
+          <ul className="display text-[clamp(2.1rem,3.5vw,2.9rem)] leading-[1.04]!">
             {ABSENT.map((word) => (
               <li key={word}>
-                <span className="text-muted-foreground">No</span> {word}
+                No {word}
                 {word === "cloud" ? "." : " required."}
               </li>
             ))}
@@ -65,17 +67,17 @@ export function Privacy() {
             pass through.
           </p>
         </Reveal>
-        <Reveal>
-          <dl className="border-t border-line">
+        <Reveal className="self-end">
+          <dl className="border-t-2 border-line">
             {PROTECTIONS.map((item) => (
               <div
                 key={item.term}
-                className="grid gap-1 border-b border-line py-4 sm:grid-cols-[13rem_1fr] sm:gap-6"
+                className="grid gap-1 border-b-2 border-line py-4 sm:grid-cols-[13rem_1fr] sm:gap-6"
               >
-                <dt className="font-mono text-sm leading-6 font-medium text-violet-soft">
+                <dt className="font-heading text-xl leading-7 font-bold tracking-[-0.01em] text-sun">
                   {item.term}
                 </dt>
-                <dd className="leading-6 text-pretty text-foreground/85">
+                <dd className="leading-7 text-pretty text-muted-foreground">
                   {item.text}
                 </dd>
               </div>

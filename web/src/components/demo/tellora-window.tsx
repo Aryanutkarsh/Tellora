@@ -46,7 +46,7 @@ function WindowFrame({
   return (
     <div
       className={cn(
-        "@container overflow-hidden rounded-[16px] border border-white/14 bg-[#15111f] text-left",
+        "app-ui @container overflow-hidden rounded-[16px] border border-white/14 bg-[#15111f] text-left",
         className
       )}
     >

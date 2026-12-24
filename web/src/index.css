@@ -2,39 +2,37 @@
 @import "tw-animate-css";
 @import "shadcn/tailwind.css";
 @import "@fontsource-variable/inter";
+@import "@fontsource-variable/figtree";
+@import "@fontsource-variable/gabarito";
 
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-heading: var(--font-sans);
-  --font-sans:
+  --font-heading:
+    "Gabarito Variable", "Figtree Variable", system-ui, sans-serif;
+  --font-sans: "Figtree Variable", system-ui, sans-serif;
+  /* The type inside the app mockups: what the real apps use. */
+  --font-app:
     "SF Pro Display", -apple-system, BlinkMacSystemFont, "Inter Variable",
     Inter, system-ui, sans-serif;
   --font-mono:
     "SF Mono", ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  --color-ink: #07060d;
-  --color-ink-2: #0e0b1c;
-  --color-ink-3: #161228;
+  /* The page. The phone is always mint and the Mac is always yellow. */
+  --color-ink: #1c0f3f;
+  --color-ink-2: #2b1a5a;
+  --color-grape: #5b2ce6;
+  --color-lilac: #e6dcff;
+  --color-mint: #4fe0a5;
+  --color-sun: #ffcb3d;
+  --color-coral: #ff7a66;
+  /* The apps, as they look on the devices. */
   --color-violet: #8b5cff;
   --color-violet-deep: #4b2bbd;
   --color-violet-soft: #bba3ff;
   --color-amber: #ffc53d;
   --color-green: #3ddc97;
   --color-red: #ff5c7a;
-  --color-line: rgb(238 234 255 / 0.1);
-  --color-sidebar-ring: var(--sidebar-ring);
-  --color-sidebar-border: var(--sidebar-border);
-  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
-  --color-sidebar-accent: var(--sidebar-accent);
-  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
-  --color-sidebar-primary: var(--sidebar-primary);
-  --color-sidebar-foreground: var(--sidebar-foreground);
-  --color-sidebar: var(--sidebar);
-  --color-chart-5: var(--chart-5);
-  --color-chart-4: var(--chart-4);
-  --color-chart-3: var(--chart-3);
-  --color-chart-2: var(--chart-2);
-  --color-chart-1: var(--chart-1);
+  --color-line: var(--line);
   --color-ring: var(--ring);
   --color-input: var(--input);
   --color-border: var(--border);
@@ -63,40 +61,97 @@
 }
 
 :root {
-  color-scheme: dark;
-  --background: #07060d;
-  --foreground: #eeeaff;
-  --card: #0e0b1c;
-  --card-foreground: #eeeaff;
-  --popover: #0e0b1c;
-  --popover-foreground: #eeeaff;
-  /* The violet accent, deepened just enough for white text to pass 4.5:1. */
+  color-scheme: light;
+  --panel-r: clamp(2rem, 6vw, 5rem);
+  --background: #ffffff;
+  --foreground: #1c0f3f;
+  --muted-foreground: #5a4f78;
+  --line: rgb(28 15 63 / 0.14);
+  --card: #ffffff;
+  --card-foreground: #1c0f3f;
+  --popover: #ffffff;
+  --popover-foreground: #1c0f3f;
   --primary: #7a4cf0;
   --primary-foreground: #ffffff;
-  --secondary: #161228;
-  --secondary-foreground: #eeeaff;
-  --muted: #161228;
-  --muted-foreground: #9b95bb;
-  --accent: #1d1735;
-  --accent-foreground: #eeeaff;
+  --secondary: #e6dcff;
+  --secondary-foreground: #1c0f3f;
+  --muted: #e6dcff;
+  --accent: #e6dcff;
+  --accent-foreground: #1c0f3f;
   --destructive: #ff5c7a;
-  --border: rgb(238 234 255 / 0.1);
-  --input: rgb(238 234 255 / 0.14);
+  --border: rgb(28 15 63 / 0.14);
+  --input: rgb(28 15 63 / 0.2);
   --ring: #8b5cff;
-  --chart-1: #8b5cff;
-  --chart-2: #3ddc97;
-  --chart-3: #ffc53d;
-  --chart-4: #ff5c7a;
-  --chart-5: #4b2bbd;
   --radius: 0.75rem;
-  --sidebar: #0e0b1c;
-  --sidebar-foreground: #eeeaff;
-  --sidebar-primary: #7a4cf0;
-  --sidebar-primary-foreground: #ffffff;
-  --sidebar-accent: #1d1735;
-  --sidebar-accent-foreground: #eeeaff;
-  --sidebar-border: rgb(238 234 255 / 0.1);
-  --sidebar-ring: #8b5cff;
+}
+
+/* Flat colour grounds. Each one sets the text and line colours to match. */
+@layer components {
+  .tone-white,
+  .tone-lilac,
+  .tone-sun,
+  .tone-mint,
+  .tone-coral,
+  .tone-grape,
+  .tone-ink {
+    background-color: var(--background);
+    color: var(--foreground);
+  }
+  .tone-white {
+    --background: #ffffff;
+  }
+  .tone-lilac {
+    --background: #e6dcff;
+  }
+  .tone-sun {
+    --background: #ffcb3d;
+  }
+  .tone-mint {
+    --background: #4fe0a5;
+  }
+  .tone-coral {
+    --background: #ff7a66;
+  }
+  .tone-white,
+  .tone-lilac,
+  .tone-sun,
+  .tone-mint,
+  .tone-coral {
+    --foreground: #1c0f3f;
+    --muted-foreground: #4a3d6e;
+    --line: rgb(28 15 63 / 0.16);
+    --border: var(--line);
+  }
+  .tone-sun,
+  .tone-mint,
+  .tone-coral {
+    --muted-foreground: #382a5c;
+  }
+  .tone-grape {
+    --background: #5b2ce6;
+  }
+  .tone-ink {
+    --background: #1c0f3f;
+  }
+  .tone-grape,
+  .tone-ink {
+    --foreground: #ffffff;
+    --muted-foreground: #ddd2ff;
+    --line: rgb(255 255 255 / 0.2);
+    --border: var(--line);
+  }
+
+  /* Anything drawn as part of the Tellora apps keeps the apps' own look. */
+  .app-ui {
+    color-scheme: dark;
+    --background: #07060d;
+    --foreground: #eeeaff;
+    --muted-foreground: #a7a1c6;
+    --line: rgb(238 234 255 / 0.1);
+    --border: rgb(238 234 255 / 0.1);
+    color: var(--foreground);
+    font-family: var(--font-app);
+  }
 }
 
 @layer base {
@@ -106,28 +161,30 @@
   html {
     @apply font-sans;
     scroll-behavior: smooth;
-    scroll-padding-top: 5rem;
+    scroll-padding-top: 1rem;
   }
   body {
     @apply bg-background text-foreground antialiased;
     overflow-x: clip;
   }
   ::selection {
-    background: rgb(139 92 255 / 0.4);
+    background: #ffcb3d;
+    color: #1c0f3f;
   }
 }
 
 @utility display {
-  font-weight: 650;
-  letter-spacing: -0.038em;
-  line-height: 1.02;
+  font-family: var(--font-heading);
+  font-weight: 800;
+  letter-spacing: -0.025em;
+  line-height: 0.98;
   text-wrap: balance;
 }
 
 @utility focus-ring {
   outline: none;
   &:focus-visible {
-    outline: 2px solid var(--color-violet-soft);
+    outline: 2.5px solid currentColor;
     outline-offset: 3px;
   }
 }
@@ -181,6 +238,298 @@
   }
 }
 
+/* ---- The two characters ---- */
+
+/* The face looks towards the pointer. lib/gaze.ts sets --look-x and --look-y. */
+.face-look {
+  transform: translate(
+    calc(var(--look-x, 0) * var(--reach, 16px)),
+    calc(var(--look-y, 0) * var(--reach, 16px) * 0.75)
+  );
+}
+.blink {
+  transform-box: fill-box;
+  transform-origin: center;
+  animation: blink 5.2s infinite;
+}
+@keyframes blink {
+  0%,
+  46%,
+  50%,
+  93%,
+  95.5%,
+  98%,
+  100% {
+    transform: none;
+  }
+  48%,
+  94.2%,
+  96.8% {
+    transform: scaleY(0.08);
+  }
+}
+@keyframes snore {
+  0% {
+    opacity: 0;
+    transform: translate(0, 0) scale(0.5);
+  }
+  25%,
+  60% {
+    opacity: 1;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(26px, -54px) scale(1.15);
+  }
+}
+@keyframes breathe {
+  50% {
+    transform: scale(1.025, 0.975);
+  }
+}
+@keyframes bob {
+  50% {
+    transform: translateY(-10px);
+  }
+}
+
+/* ---- Feature cards. Each loops while on screen; the resting style is the
+   finished state, which is what reduced motion shows. ---- */
+
+[data-play="false"],
+[data-play="false"] * {
+  animation-play-state: paused !important;
+}
+@keyframes drop-in {
+  0%,
+  4% {
+    opacity: 0;
+    transform: translateY(-26px) scale(0.94);
+  }
+  11%,
+  92% {
+    opacity: 1;
+    transform: none;
+  }
+  97%,
+  100% {
+    opacity: 0;
+    transform: scale(0.96);
+  }
+}
+@keyframes press {
+  0%,
+  44%,
+  50%,
+  100% {
+    transform: none;
+  }
+  47% {
+    transform: scale(0.86);
+  }
+}
+@keyframes show-late {
+  0%,
+  47% {
+    opacity: 0;
+  }
+  48%,
+  100% {
+    opacity: 1;
+  }
+}
+@keyframes ring-shake {
+  0%,
+  42%,
+  100% {
+    transform: rotate(var(--lean, 0deg));
+  }
+  4%,
+  12%,
+  20%,
+  28%,
+  36% {
+    transform: rotate(calc(var(--lean, 0deg) - 5deg)) translateX(-3px);
+  }
+  8%,
+  16%,
+  24%,
+  32%,
+  40% {
+    transform: rotate(calc(var(--lean, 0deg) + 5deg)) translateX(3px);
+  }
+}
+@keyframes key-down {
+  0%,
+  8%,
+  22%,
+  100% {
+    transform: none;
+    box-shadow: 0 6px 0 var(--key-side);
+  }
+  12%,
+  18% {
+    transform: translateY(5px);
+    box-shadow: 0 1px 0 var(--key-side);
+  }
+}
+@keyframes clip-fly {
+  0%,
+  18% {
+    opacity: 0;
+    transform: translate(-150px, 20px) scale(0.4) rotate(-16deg);
+  }
+  24% {
+    opacity: 1;
+    transform: translate(-140px, -14px) scale(1) rotate(-12deg);
+  }
+  36% {
+    transform: translate(-70px, -52px) rotate(6deg);
+  }
+  48%,
+  90% {
+    opacity: 1;
+    transform: none;
+  }
+  97%,
+  100% {
+    opacity: 0;
+    transform: none;
+  }
+}
+@keyframes resume {
+  0% {
+    transform: scaleX(0);
+  }
+  32%,
+  54% {
+    transform: scaleX(0.64);
+  }
+  80%,
+  100% {
+    transform: scaleX(1);
+  }
+}
+@keyframes check-pop {
+  0%,
+  80% {
+    transform: scale(0);
+  }
+  85% {
+    transform: scale(1.25);
+  }
+  89%,
+  100% {
+    transform: scale(1);
+  }
+}
+@keyframes swipe {
+  0%,
+  30%,
+  100% {
+    transform: none;
+  }
+  40%,
+  80% {
+    transform: translateX(-50%);
+  }
+  90% {
+    transform: none;
+  }
+}
+@keyframes cursor-tour {
+  0%,
+  100% {
+    transform: translate(80px, 46px);
+  }
+  22%,
+  34% {
+    transform: none;
+  }
+  58%,
+  72% {
+    transform: translate(-46px, 60px);
+  }
+}
+@keyframes tap {
+  0%,
+  24% {
+    opacity: 0;
+    transform: scale(0.2);
+  }
+  27% {
+    opacity: 1;
+  }
+  38%,
+  100% {
+    opacity: 0;
+    transform: scale(1.5);
+  }
+}
+@keyframes window-drag {
+  0%,
+  14%,
+  92%,
+  100% {
+    transform: none;
+  }
+  40%,
+  66% {
+    transform: translate(-64px, -20px) scale(1.12);
+  }
+}
+@keyframes charge {
+  from {
+    transform: scaleX(0.12);
+  }
+}
+@keyframes tick-on {
+  0%,
+  10% {
+    transform: scale(0);
+  }
+  16% {
+    transform: scale(1.3);
+  }
+  20%,
+  100% {
+    transform: none;
+  }
+}
+@keyframes packet {
+  0% {
+    offset-distance: 0%;
+    opacity: 0;
+  }
+  8%,
+  90% {
+    opacity: 1;
+  }
+  100% {
+    offset-distance: 100%;
+    opacity: 0;
+  }
+}
+
+/* ---- Headings rise out of the line below them. ---- */
+.rise-line {
+  display: block;
+  overflow: clip;
+  overflow-clip-margin: 0.04em;
+  padding-bottom: 0.14em;
+  margin-bottom: -0.14em;
+}
+.rise-line > span {
+  display: block;
+  transform: translateY(112%) rotate(3deg);
+  transform-origin: 0 100%;
+  transition: transform 0.9s cubic-bezier(0.2, 0.9, 0.25, 1);
+  transition-delay: calc(var(--i, 0) * 90ms);
+}
+[data-in="true"] .rise-line > span {
+  transform: none;
+}
+
 @theme inline {
   --animate-screen-in: screen-in 0.35s cubic-bezier(0.2, 0.7, 0.2, 1) both;
   --animate-banner-in: banner-in 0.5s cubic-bezier(0.2, 0.8, 0.2, 1) both;
@@ -189,6 +538,8 @@
   --animate-pulse-along: pulse-along 0.8s cubic-bezier(0.4, 0, 0.3, 1) both;
   --animate-ring-out: ring-out 2.4s ease-out infinite;
   --animate-scan: scan 3.2s ease-in-out infinite;
+  --animate-breathe: breathe 4s ease-in-out infinite;
+  --animate-bob: bob 4.5s ease-in-out infinite;
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -202,5 +553,9 @@
     animation-delay: 0s !important;
     animation-iteration-count: 1 !important;
     transition-duration: 0.01ms !important;
+  }
+  /* Loops rest in their finished state, not on their last (faded) frame. */
+  [data-play] * {
+    animation: none !important;
   }
 }

@@ -22,6 +22,11 @@ export const site = {
   name: "Tellora",
   tagline: "Your phone, on your Mac. No cloud. No internet needed.",
   github: "https://github.com/shashankchaurasia136/Tellora",
+  /** Shown on the author card near the end of the page. */
+  author: {
+    name: "Shashank Chaurasia",
+    github: "https://github.com/shashankchaurasia136",
+  },
   downloads: {
     mac: {
       version: "2.1.10",

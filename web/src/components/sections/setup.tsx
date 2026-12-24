@@ -1,8 +1,10 @@
 import type { ReactNode } from "react"
-import { Check, ShieldAlert } from "lucide-react"
+import { Check, MousePointer2, ShieldAlert } from "lucide-react"
 import { SampleQr } from "@/components/mockups/atoms"
 import { Reveal } from "@/components/site/reveal"
 import { Section, SectionHeading } from "@/components/site/section"
+import { useInView } from "@/hooks/use-in-view"
+import { cn } from "@/lib/utils"
 
 const PERMISSIONS = [
   "Nearby devices",
@@ -13,12 +15,12 @@ const PERMISSIONS = [
 ]
 
 function Strong({ children }: { children: ReactNode }) {
-  return <strong className="font-medium text-foreground">{children}</strong>
+  return <strong className="font-bold text-foreground">{children}</strong>
 }
 
 function OpenAnyway() {
   return (
-    <div className="w-full max-w-[340px] rounded-[16px] border border-white/14 bg-[#1b162a] p-5">
+    <div className="app-ui relative w-full max-w-[340px] rounded-[16px] border border-white/14 bg-[#1b162a] p-5">
       <p className="text-sm font-semibold">Privacy & Security</p>
       <div className="mt-4 flex gap-3 rounded-[12px] bg-white/[0.055] p-3.5">
         <ShieldAlert className="size-5 shrink-0 text-amber" />
@@ -31,13 +33,18 @@ function OpenAnyway() {
           </span>
         </div>
       </div>
+      <MousePointer2
+        className="absolute top-[118px] left-[122px] size-9 fill-white text-ink"
+        strokeWidth={1.8}
+        style={{ animation: "cursor-tour 5s ease-in-out infinite" }}
+      />
     </div>
   )
 }
 
 function Permissions() {
   return (
-    <div className="w-full max-w-[300px] rounded-[26px] border border-white/18 bg-[#1b162a] p-5">
+    <div className="app-ui w-full max-w-[300px] rounded-[26px] border border-white/18 bg-[#1b162a] p-5">
       <p className="font-semibold">Finish setting up</p>
       <ul className="mt-3 grid gap-3">
         {PERMISSIONS.map((name, i) => (
@@ -47,7 +54,13 @@ function Permissions() {
           >
             {name}
             {i < 4 ? (
-              <Check className="size-4 shrink-0 text-green" />
+              <Check
+                className="size-5 shrink-0 text-green"
+                strokeWidth={3}
+                style={{
+                  animation: `tick-on 6s ease-out ${i * 0.45}s infinite both`,
+                }}
+              />
             ) : (
               <span className="shrink-0 rounded-full bg-primary px-3 py-1 text-xs font-medium text-white">
                 Allow
@@ -64,8 +77,8 @@ function Scan() {
   return (
     <div className="relative">
       <SampleQr className="size-48" />
-      <div className="absolute -inset-3 rounded-[22px] border-2 border-violet [mask:conic-gradient(#000_0_0)_top_left/36px_36px_no-repeat,conic-gradient(#000_0_0)_top_right/36px_36px_no-repeat,conic-gradient(#000_0_0)_bottom_left/36px_36px_no-repeat,conic-gradient(#000_0_0)_bottom_right/36px_36px_no-repeat]" />
-      <div className="absolute inset-x-0 top-1 h-0.5 animate-scan rounded-full bg-violet shadow-[0_0_16px_3px_rgb(139_92_255/0.7)] [--scan:184px]" />
+      <div className="absolute -inset-3 rounded-[22px] border-[5px] border-ink [mask:conic-gradient(#000_0_0)_top_left/36px_36px_no-repeat,conic-gradient(#000_0_0)_top_right/36px_36px_no-repeat,conic-gradient(#000_0_0)_bottom_left/36px_36px_no-repeat,conic-gradient(#000_0_0)_bottom_right/36px_36px_no-repeat]" />
+      <div className="absolute inset-x-0 top-1 h-1.5 animate-scan rounded-full bg-coral [--scan:184px]" />
     </div>
   )
 }
@@ -73,6 +86,7 @@ function Scan() {
 const STEPS = [
   {
     title: "Install on Mac",
+    tone: "tone-sun",
     visual: <OpenAnyway />,
     body: (
       <>
@@ -85,6 +99,7 @@ const STEPS = [
   },
   {
     title: "Install on Android",
+    tone: "tone-mint",
     visual: <Permissions />,
     body: (
       <>
@@ -97,6 +112,7 @@ const STEPS = [
   },
   {
     title: "Pair your devices",
+    tone: "tone-coral",
     visual: <Scan />,
     body: (
       <>
@@ -109,21 +125,36 @@ const STEPS = [
 ]
 
 export function Setup() {
+  const [ref, inView] = useInView<HTMLOListElement>(0.1)
   return (
-    <Section id="setup" className="border-t border-line bg-ink-2">
-      <SectionHeading id="setup" title="Up and running in minutes." />
-      <ol className="mt-14 grid gap-14 sm:mt-16 lg:grid-cols-3 lg:gap-8">
+    <Section id="setup" tone="white">
+      <SectionHeading id="setup" lines={["Up and running", "in minutes."]} />
+      <ol
+        ref={ref}
+        data-play={inView}
+        className="mt-14 grid gap-12 sm:mt-16 lg:grid-cols-3 lg:gap-5"
+      >
         {STEPS.map((step, i) => (
           <li key={step.title}>
-            <Reveal delay={i * 0.08}>
+            <Reveal delay={i * 0.1}>
               <div
                 aria-hidden="true"
-                className="grid h-[300px] place-items-center rounded-[22px] bg-ink px-5"
+                className={cn(
+                  "grid h-[320px] place-items-center rounded-[34px] px-5",
+                  step.tone
+                )}
               >
                 {step.visual}
               </div>
-              <h3 className="mt-7 flex items-baseline gap-3 text-2xl font-semibold tracking-[-0.025em]">
-                <span className="text-violet-soft tabular-nums">{i + 1}</span>
+              <h3 className="mt-6 flex items-center gap-3 font-heading text-[28px] leading-none font-extrabold tracking-[-0.025em]">
+                <span
+                  className={cn(
+                    "grid size-10 shrink-0 place-items-center rounded-full text-xl",
+                    step.tone
+                  )}
+                >
+                  {i + 1}
+                </span>
                 {step.title}
               </h3>
               <p className="mt-3 leading-relaxed text-pretty text-muted-foreground">

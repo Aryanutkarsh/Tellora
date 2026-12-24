@@ -1,8 +1,10 @@
 import { useState, type ReactNode } from "react"
-import { Check, Copy, Download, Laptop, Smartphone } from "lucide-react"
+import { Check, Copy, Download } from "lucide-react"
+import { MacBuddy, PhoneBuddy } from "@/components/buddies/buddies"
 import { LinkButton } from "@/components/site/link-button"
 import { Reveal } from "@/components/site/reveal"
 import { Section, SectionHeading } from "@/components/site/section"
+import { cn } from "@/lib/utils"
 import { getDownload, type Download as Release } from "@/lib/downloads"
 
 function DownloadAction({
@@ -16,13 +18,13 @@ function DownloadAction({
 }) {
   if (!release.href)
     return (
-      <p className="rounded-full border border-dashed border-white/20 px-6 py-3 text-center text-muted-foreground">
+      <p className="rounded-full border-2 border-dashed border-line px-6 py-3 text-center text-muted-foreground">
         Download not available yet
       </p>
     )
   return (
     <LinkButton href={release.href} download="" className={className}>
-      <Download className="size-[18px]" />
+      <Download className="size-5 transition-transform duration-300 group-hover/link:translate-y-0.5" />
       {children}
     </LinkButton>
   )
@@ -39,13 +41,13 @@ function Checksum({ value }: { value: string }) {
         setTimeout(() => setCopied(false), 2000)
       }}
       aria-label={copied ? "Checksum copied" : "Copy the full SHA-256 checksum"}
-      className="inline-flex items-center gap-2 rounded font-mono text-[13px] focus-ring transition-colors hover:text-violet-soft"
+      className="inline-flex items-center gap-2 rounded font-mono text-sm underline-offset-4 focus-ring hover:underline"
     >
       {value.slice(0, 8)}…{value.slice(-8)}
       {copied ? (
-        <Check className="size-3.5 text-green" />
+        <Check className="size-4" strokeWidth={3} />
       ) : (
-        <Copy className="size-3.5" />
+        <Copy className="size-4" />
       )}
     </button>
   )
@@ -53,14 +55,16 @@ function Checksum({ value }: { value: string }) {
 
 function DownloadCard({
   name,
-  icon,
+  buddy,
+  className,
   release,
   requirement,
   builtWith,
   format,
 }: {
   name: string
-  icon: ReactNode
+  buddy: ReactNode
+  className: string
   release: Release
   requirement: ReactNode
   builtWith: string
@@ -72,7 +76,7 @@ function DownloadCard({
     ["Format", release.size ? `${format}, ${release.size}` : format],
     [
       "File",
-      <span className="font-mono text-xs leading-6 break-all sm:text-[13px]">
+      <span className="font-mono text-sm leading-6 break-all">
         {release.file}
       </span>,
     ],
@@ -81,23 +85,22 @@ function DownloadCard({
     rows.push(["SHA-256", <Checksum value={release.sha256} />])
 
   return (
-    <article className="flex h-full flex-col rounded-[22px] border border-violet/30 bg-[linear-gradient(180deg,rgb(139_92_255/0.13),rgb(139_92_255/0.02)_55%)] p-6 transition-colors duration-300 hover:border-violet/60 sm:p-9">
-      <div className="flex items-start justify-between">
-        <div>
-          <h3 className="text-3xl font-semibold tracking-[-0.03em]">{name}</h3>
-          <p className="mt-1.5 text-muted-foreground tabular-nums">
-            Version {release.version}
-          </p>
-        </div>
-        <span className="text-violet-soft [&_svg]:size-11 [&_svg]:stroke-[1.2]">
-          {icon}
-        </span>
-      </div>
-      <dl className="mt-8 mb-9 flex-1 border-t border-line text-[15px]">
+    <article
+      className={cn(
+        "group/card relative flex h-full flex-col rounded-[34px] p-6 sm:p-9",
+        className
+      )}
+    >
+      {buddy}
+      <h3 className="display text-[clamp(2.75rem,6vw,4rem)]">{name}</h3>
+      <p className="mt-2 text-lg text-muted-foreground tabular-nums">
+        Version {release.version}
+      </p>
+      <dl className="mt-8 mb-9 flex-1 border-t-2 border-line">
         {rows.map(([term, value]) => (
           <div
             key={term}
-            className="grid grid-cols-[6.25rem_1fr] gap-3 border-b border-line py-3"
+            className="grid grid-cols-[6.25rem_1fr] gap-3 border-b-2 border-line py-3"
           >
             <dt className="text-muted-foreground">{term}</dt>
             <dd>{value}</dd>
@@ -113,19 +116,22 @@ function DownloadCard({
 
 export function Downloads() {
   return (
-    <Section id="downloads" className="border-t border-line">
+    <Section id="downloads" tone="grape">
       <SectionHeading
         id="downloads"
         align="center"
-        title="Bring your Android to your Mac."
+        lines={["Bring your Android", "to your Mac."]}
       >
         Everything you need. Two installs. One seamless connection.
       </SectionHeading>
-      <div className="mt-14 grid gap-4 sm:mt-16 lg:grid-cols-2">
+      <div className="mt-40 grid gap-x-5 gap-y-36 sm:mt-48 lg:grid-cols-2">
         <Reveal>
           <DownloadCard
             name="macOS"
-            icon={<Laptop />}
+            className="tone-sun"
+            buddy={
+              <MacBuddy className="absolute right-6 bottom-[calc(100%-6px)] w-[210px] transition-transform duration-500 ease-[cubic-bezier(0.3,1.8,0.5,1)] group-hover/card:-translate-y-2 sm:right-10 sm:w-[270px]" />
+            }
             release={getDownload("mac")}
             requirement="macOS 14 Sonoma or newer, on a Mac with Apple silicon"
             builtWith="Swift and SwiftUI"
@@ -135,7 +141,12 @@ export function Downloads() {
         <Reveal delay={0.08}>
           <DownloadCard
             name="Android"
-            icon={<Smartphone />}
+            className="tone-mint"
+            buddy={
+              <span className="absolute right-10 bottom-full h-[130px] w-[124px] overflow-x-visible overflow-y-clip sm:right-14 sm:h-[170px] sm:w-[156px]">
+                <PhoneBuddy className="w-full translate-y-3 rotate-6 transition-transform duration-500 ease-[cubic-bezier(0.3,1.8,0.5,1)] group-hover/card:translate-y-0" />
+              </span>
+            }
             release={getDownload("android")}
             requirement="Android 10 or newer"
             builtWith="Kotlin and Jetpack Compose"
@@ -143,7 +154,7 @@ export function Downloads() {
           />
         </Reveal>
       </div>
-      <p className="mt-8 text-center text-sm text-pretty text-muted-foreground">
+      <p className="mt-8 text-center text-pretty text-muted-foreground">
         Tellora is distributed directly and is not listed on the Mac App Store
         or Google Play.
       </p>

@@ -1,0 +1,24 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <defs><clipPath id="t"><rect width="512" height="512" rx="116"/></clipPath></defs>
+  <g clip-path="url(#t)">
+    <rect width="512" height="512" fill="#5b2ce6"/>
+    <g transform="translate(6 14) scale(.92)">
+    <!-- the Mac -->
+    <rect x="176" y="126" width="296" height="222" rx="26" fill="#1c0f3f"/>
+    <rect x="192" y="142" width="264" height="190" rx="14" fill="#ffcb3d"/>
+    <path d="M356 142h62l-86 190h-62z" fill="#fff" fill-opacity=".24"/>
+    <path d="M150 346h346v8a24 24 0 0 1-24 24H174a24 24 0 0 1-24-24z" fill="#c9b8ff"/>
+    <g fill="#1c0f3f"><rect x="305" y="200" width="22" height="46" rx="11"/><rect x="383" y="200" width="22" height="46" rx="11"/></g>
+    <path d="M338 266q17 17 34 0" fill="none" stroke="#1c0f3f" stroke-width="12" stroke-linecap="round"/>
+    <!-- the phone -->
+    <g transform="rotate(-7 146 290)">
+      <rect x="54" y="116" width="184" height="330" rx="44" fill="#5b2ce6"/>
+      <rect x="66" y="128" width="160" height="306" rx="36" fill="#1c0f3f"/>
+      <rect x="80" y="142" width="132" height="278" rx="24" fill="#4fe0a5"/>
+      <path d="M162 142h26a24 24 0 0 1 24 24v36L108 420h-4a24 24 0 0 1-24-24v-82z" fill="#fff" fill-opacity=".22"/>
+      <g fill="#1c0f3f"><rect x="107" y="226" width="22" height="46" rx="11"/><rect x="163" y="226" width="22" height="46" rx="11"/></g>
+      <path d="M130 294q16 16 32 0" fill="none" stroke="#1c0f3f" stroke-width="12" stroke-linecap="round"/>
+    </g>
+    </g>
+  </g>
+</svg>
